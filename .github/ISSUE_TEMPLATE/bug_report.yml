@@ -1,0 +1,47 @@
+name: Bug Report
+description: Report unexpected behaviour in RelayFlow
+title: "[Bug] "
+
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Problem description
+      description: Describe the unexpected behaviour.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Provide reproducible steps without sensitive data.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behaviour
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include Python version, operating system and RelayFlow version.
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Remove credentials, API keys and sensitive payloads.
+      render: text
