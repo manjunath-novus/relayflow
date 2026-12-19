@@ -1,5 +1,8 @@
 """Tests for application configuration."""
 
+from collections.abc import Iterator
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -9,8 +12,8 @@ from relayflow.core.config import Settings, get_settings
 @pytest.fixture(autouse=True)
 def isolate_settings(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-):
+    tmp_path: Path,
+) -> Iterator[None]:
     """Isolate configuration tests from local environment settings."""
     monkeypatch.chdir(tmp_path)
 
