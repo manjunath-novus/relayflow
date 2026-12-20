@@ -1,9 +1,9 @@
-@'
-# Normalize text files across operating systems
+# Normalize text files
 * text=auto
 
-# Source and configuration files
+# Source and configuration
 *.py text eol=lf
+*.js text eol=lf
 *.toml text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf
@@ -11,6 +11,7 @@
 *.lock text eol=lf
 *.sh text eol=lf
 *.json text eol=lf
+Dockerfile text eol=lf
 
 # Windows scripts
 *.ps1 text eol=crlf
@@ -21,4 +22,3 @@
 *.jpeg binary
 *.gif binary
 *.pdf binary
-'@ | Set-Content -Path .gitattributes -Encoding ascii

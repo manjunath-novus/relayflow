@@ -3,6 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -32,6 +33,27 @@ class Settings(BaseSettings):
         "ERROR",
         "CRITICAL",
     ] = "INFO"
+
+    mongodb_uri: SecretStr = SecretStr(
+        "mongodb://127.0.0.1:27018/?replicaSet=rs0&directConnection=true"
+    )
+
+    mongodb_database: str = Field(
+        default="relayflow",
+        min_length=1,
+    )
+
+    mongodb_max_pool_size: int = Field(
+        default=20,
+        ge=1,
+        le=100,
+    )
+
+    mongodb_timeout_ms: int = Field(
+        default=3000,
+        ge=500,
+        le=30000,
+    )
 
 
 @lru_cache
