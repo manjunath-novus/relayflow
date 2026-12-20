@@ -110,3 +110,55 @@ docker compose down -v
   no database redundancy or automatic failover.
 - Production deployments require appropriate authentication,
   network restrictions and secret management.
+
+## Application Health and Readiness
+
+RelayFlow exposes separate liveness and readiness endpoints.
+
+| Endpoint | Purpose |
+|----------|---------|
+| GET /health | Application liveness |
+| GET /ready | MongoDB connectivity |
+
+### Expected behaviour
+
+| Database state | Liveness | Readiness |
+|----------------|----------|-----------|
+| Available | 200 | 200 |
+| Unavailable | 200 | 503 |
+| Recovered | 200 | 200 |
+
+### Database configuration
+
+| Environment variable | Default |
+|----------------------|---------|
+| RELAYFLOW_MONGODB_DATABASE | relayflow |
+| RELAYFLOW_MONGODB_MAX_POOL_SIZE | 20 |
+| RELAYFLOW_MONGODB_TIMEOUT_MS | 3000 |
+
+RELAYFLOW_MONGODB_URI controls the MongoDB connection string.
+
+The application creates a shared asynchronous MongoDB client
+during startup and releases its resources during shutdown.
+
+### Failure recovery testing
+
+Stop MongoDB:
+
+```bash
+docker compose stop mongodb
+```
+
+Verify that /health remains available and /ready returns HTTP 503.
+
+Restore MongoDB:
+
+```bash
+docker compose start mongodb
+```
+
+Once MongoDB becomes available, verify that /ready returns
+HTTP 200 without restarting the API.
+
+The readiness endpoint verifies connectivity. It does not verify
+database write permissions or transaction capability.
