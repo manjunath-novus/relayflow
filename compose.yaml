@@ -1,0 +1,79 @@
+name: relayflow
+
+services:
+  mongodb:
+    image: mongo:8.0
+    command:
+      - mongod
+      - --replSet
+      - rs0
+      - --bind_ip_all
+    ports:
+      - "127.0.0.1:27018:27017"
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - relayflow_network
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "quit(db.adminCommand({ ping: 1 }).ok === 1 ? 0 : 1)"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+
+  mongodb-init:
+    image: mongo:8.0
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    entrypoint:
+      - mongosh
+      - "mongodb://mongodb:27017/admin?directConnection=true"
+      - --quiet
+      - --file
+      - /scripts/init-replica.js
+    volumes:
+      - ./infra/mongodb/init-replica.js:/scripts/init-replica.js:ro
+    networks:
+      - relayflow_network
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:8020:8000"
+    environment:
+      RELAYFLOW_APP_NAME: RelayFlow
+      RELAYFLOW_ENVIRONMENT: development
+      RELAYFLOW_LOG_LEVEL: INFO
+    depends_on:
+      mongodb-init:
+        condition: service_completed_successfully
+    networks:
+      - relayflow_network
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+networks:
+  relayflow_network:
+    driver: bridge
+
+volumes:
+  mongodb_data:

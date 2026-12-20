@@ -1,0 +1,46 @@
+# Version control
+.git
+.github
+.gitignore
+.gitattributes
+
+# Python
+__pycache__
+*.py[cod]
+*.egg-info
+.venv
+venv
+
+# Environment and secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Testing
+tests
+.pytest_cache
+.coverage
+htmlcov
+coverage.xml
+
+# Development tools
+.mypy_cache
+.ruff_cache
+.vscode
+.idea
+
+# Documentation and infrastructure
+docs
+infra
+benchmarks
+compose.yaml
+
+# Build artifacts
+build
+dist
+
+# Local files
+*.log
+logs
+.local
