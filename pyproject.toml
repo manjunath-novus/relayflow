@@ -1,6 +1,6 @@
 [project]
 name = "relayflow"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "A distributed webhook delivery platform with asynchronous processing, reliable retries, and delivery tracking."
 readme = "README.md"
 authors = [
