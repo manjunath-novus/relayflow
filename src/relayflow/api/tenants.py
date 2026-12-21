@@ -6,16 +6,18 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pymongo.errors import PyMongoError
 
+from relayflow.core.keys import digest
+from relayflow.db.credentials import Principal
 from relayflow.db.tenants import Identity, authenticate
 
 router = APIRouter(prefix="/v1", tags=["Tenants"])
 bearer = HTTPBearer(auto_error=False, scheme_name="RelayFlowKey")
 
 
-async def current_identity(
+async def current_principal(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
-) -> Identity:
+) -> Principal:
     if credentials:
         try:
             identity = await authenticate(
@@ -24,13 +26,13 @@ async def current_identity(
         except PyMongoError:
             raise HTTPException(503, "Authentication unavailable") from None
         if identity:
-            return identity
+            return Principal(identity, digest(credentials.credentials))
     raise HTTPException(401, "Invalid API key", headers={"WWW-Authenticate": "Bearer"})
 
 
 @router.get("/tenants/me")
 async def tenant_profile(
-    response: Response, identity: Annotated[Identity, Depends(current_identity)]
+    response: Response, actor: Annotated[Principal, Depends(current_principal)]
 ) -> Identity:
     response.headers["Cache-Control"] = "no-store"
-    return identity
+    return actor.identity
