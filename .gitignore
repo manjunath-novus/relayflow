@@ -1,4 +1,3 @@
-@'
 # Python
 __pycache__/
 *.py[cod]
@@ -47,4 +46,3 @@ logs/
 
 # Local development data
 .local/
-'@ | Set-Content -Path .gitignore -Encoding ascii
