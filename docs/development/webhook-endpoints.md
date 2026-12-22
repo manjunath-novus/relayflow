@@ -16,6 +16,7 @@ from that credential. Do not include credentials in the URL.
 
 | Method and path | Behaviour |
 | --- | --- |
+| GET /v1/endpoints | Lists active destinations by default. |
 | POST /v1/endpoints | Creates an active endpoint and returns 201. |
 | GET /v1/endpoints/{endpoint_id} | Reads an owned endpoint, including inactive ones. |
 | PUT /v1/endpoints/{endpoint_id} | Replaces both fields on an active endpoint. |
@@ -36,13 +37,51 @@ Supply 1 to 32 distinct dotted event names. Each segment starts with a lowercase
 letter and can contain lowercase letters, digits and underscores. Names are
 limited to 80 characters. The response sorts subscriptions.
 
-Registration accepts HTTPS on port 443 with no embedded credentials, query or
-fragment. This is syntax validation only. It stores configuration without DNS
-lookups or HTTP delivery. Before enabling delivery, validate the destination
-and resolved addresses at connection time and enforce redirect restrictions.
+Registration and replacement require an HTTPS DNS hostname on port 443
+without credentials, query or fragment. Literal IPs, local hostnames and
+trailing dots are rejected. The system resolver has a three-second wait
+budget. Every address it returns must pass the public-address checks.
+Unsafe or unknown destinations return 422. Temporary resolver errors return
+503. No outbound HTTP request occurs during registration.
+
+DNS can change after registration. Before sending, the worker must repeat
+validation, connect only to a validated address while retaining hostname
+verification for TLS, disable redirects and enforce network egress rules.
+Previously stored records are not retroactively validated by this change.
+
+## List endpoints
+
+GET /v1/endpoints?event_type=order.paid&limit=10
+
+The response has items and next_cursor. Request the next page with the same
+filters plus cursor set to that value. Stop at null. The default limit is 20
+and the allowed range is 1 to 100. Set active=false to see disabled records.
+The optional event_type matches an exact subscription.
+
+IDs are ordered lexicographically, not by creation time. A cursor is a public
+position, never proof of access. Every query uses the authenticated tenant
+and a strict greater-than ID range. Each page reads at most limit plus one
+matching records. Concurrent changes can affect subsequent pages.
+
+## Install indexes
+
+Run this command after starting the local replica set and rebuilding the API.
+
+    docker compose exec -T api python -m relayflow.indexes
+
+Repeat safely during setup. Keeping index creation outside the application
+lifespan allows the API to expose liveness during database outages.
+
+- tenant_endpoint_page uses tenant_id, active and _id for ordinary browsing.
+- tenant_event_page adds event_types before _id for subscription filtering.
+  This is a multikey index because the subscription field contains an array.
+
+Both indexes cost additional storage and write work. Measure actual query
+plans on representative data before claiming performance improvements.
 
 ## Verify
 
 Run the opt-in MongoDB suite described in tenant-access.md. The lifecycle test
 uses FastAPI TestClient and a temporary database on the local replica set.
 It provisions two tenants and verifies ownership, updates and deactivation.
+DNS answers are simulated for reproducible tests. The integration test also checks index creation, filtering, pagination and cursor isolation.

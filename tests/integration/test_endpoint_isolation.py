@@ -11,6 +11,7 @@ from pydantic import SecretStr
 from relayflow.core.config import Settings
 from relayflow.db.mongodb import MongoDB
 from relayflow.db.tenants import provision
+from relayflow.indexes import ensure_indexes
 from relayflow.main import create_app
 
 
@@ -22,13 +23,19 @@ def test_endpoint_lifecycle() -> None:
     port = int(os.getenv("RELAYFLOW_TEST_PORT", "27018"))
     uri = f"mongodb://127.0.0.1:{port}/?replicaSet=rs0&directConnection=true"
     settings = Settings(mongodb_uri=SecretStr(uri), mongodb_database=name)
-    with patch("relayflow.main.get_settings", return_value=settings):
+    with (
+        patch("relayflow.main.get_settings", return_value=settings),
+        patch("relayflow.core.destinations.resolve", return_value={"1.1.1.1"}),
+    ):
         app = create_app()
         with TestClient(app) as client:
             mongo: MongoDB = app.state.mongodb
             portal = client.portal
             assert portal is not None
             try:
+                indexes = portal.call(ensure_indexes, mongo)
+                assert set(indexes) == {"tenant_endpoint_page", "tenant_event_page"}
+                assert portal.call(ensure_indexes, mongo) == indexes
                 _, first = portal.call(provision, mongo, "Alpha")
                 _, second = portal.call(provision, mongo, "Beta")
                 a = {"Authorization": "Bearer " + first.token}
@@ -52,5 +59,30 @@ def test_endpoint_lifecycle() -> None:
                 assert client.delete(path, headers=a).status_code == 204
                 assert client.put(path, headers=a, json=body).status_code == 404
                 assert client.get(path, headers=a).json()["active"] is False
+                url = "/v1/endpoints"
+                assert client.get(url, headers=a).json()["items"] == []
+                removed = client.get(url + "?active=false", headers=a).json()["items"]
+                assert [r["endpoint_id"] for r in removed] == [
+                    created.json()["endpoint_id"]
+                ]
+                ids = []
+                for _ in range(3):
+                    res = client.post(url, headers=a, json=body)
+                    assert res.status_code == 201
+                    ids.append(res.json()["endpoint_id"])
+                assert client.post(url, headers=b, json=body).status_code == 201
+                assert client.post(url, headers=a, json=changed).status_code == 201
+                query = url + "?limit=2&event_type=order.paid"
+                page1 = client.get(query, headers=a).json()
+                cursor = page1["next_cursor"]
+                assert cursor == sorted(ids)[1]
+                page2 = client.get(query + "&cursor=" + cursor, headers=a).json()
+                assert page2["next_cursor"] is None
+                assert [
+                    r["endpoint_id"] for r in page1["items"] + page2["items"]
+                ] == sorted(ids)
+                foreign = client.get(query + "&cursor=" + cursor, headers=b).json()
+                assert all(r["endpoint_id"] not in ids for r in foreign["items"])
+                assert len(client.get(url, headers=b).json()["items"]) == 1
             finally:
                 portal.call(mongo.client.drop_database, name)

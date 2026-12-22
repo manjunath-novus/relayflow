@@ -54,7 +54,11 @@ def test_bad_config(invalid: dict[str, object]) -> None:
 def test_endpoint_contract() -> None:
     app = create_app()
     app.dependency_overrides[current_principal] = actor
-    with patch("relayflow.main.MongoDB") as factory, TestClient(app) as client:
+    with (
+        patch("relayflow.core.destinations.resolve", return_value={"1.1.1.1"}),
+        patch("relayflow.main.MongoDB") as factory,
+        TestClient(app) as client,
+    ):
         mongo = factory.return_value
         mongo.close = AsyncMock()
         collection = mongo.database.endpoints
