@@ -1,0 +1,32 @@
+"""Run explicitly during setup, so database outages do not block API startup."""
+
+import asyncio
+
+from pymongo import IndexModel
+
+from relayflow.core.config import get_settings
+from relayflow.db.mongodb import MongoDB
+
+
+async def ensure_indexes(mongo: MongoDB) -> list[str]:
+    prefix = [("tenant_id", 1), ("active", 1)]
+    return await mongo.database.endpoints.create_indexes(
+        [
+            IndexModel([*prefix, ("_id", 1)], name="tenant_endpoint_page"),
+            IndexModel(
+                [*prefix, ("event_types", 1), ("_id", 1)], name="tenant_event_page"
+            ),
+        ]
+    )
+
+
+async def main() -> None:
+    mongo = MongoDB(get_settings())
+    try:
+        print("Indexes ready", *await ensure_indexes(mongo))
+    finally:
+        await mongo.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from pymongo import ReturnDocument
 
-from relayflow.core.endpoints import Endpoint, EndpointConfig
+from relayflow.core.endpoints import Endpoint, EndpointConfig, EndpointPage
 from relayflow.db.mongodb import MongoDB
 
 
@@ -64,3 +64,20 @@ class EndpointStore:
             self._scope(endpoint_id), {"$set": {"active": False}}
         )
         return bool(result.matched_count)
+
+    async def page(
+        self, limit: int, cursor: str | None, event_type: str | None, active: bool
+    ) -> EndpointPage:
+        query: dict[str, Any] = {"tenant_id": self.tenant_id, "active": active}
+        if event_type is not None:
+            query["event_types"] = event_type
+        if cursor is not None:
+            query["_id"] = {"$gt": cursor}
+        rows = (
+            await self.collection.find(query).sort("_id", 1).limit(limit + 1).to_list()
+        )
+        items = [_public(row) for row in rows[:limit]]
+        return EndpointPage(
+            items=items,
+            next_cursor=items[-1].endpoint_id if len(rows) > limit else None,
+        )
