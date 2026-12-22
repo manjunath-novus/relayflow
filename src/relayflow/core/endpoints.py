@@ -38,3 +38,8 @@ class Endpoint(EndpointConfig):
     endpoint_id: str
     active: bool
     created_at: datetime
+
+
+class EndpointPage(BaseModel):
+    items: list[Endpoint]
+    next_cursor: str | None
