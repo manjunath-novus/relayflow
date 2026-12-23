@@ -23,7 +23,11 @@ async def ensure_indexes(mongo: MongoDB) -> list[str]:
 async def main() -> None:
     mongo = MongoDB(get_settings())
     try:
-        print("Indexes ready", *await ensure_indexes(mongo))
+        print(
+            "Indexes ready",
+            *await ensure_indexes(mongo),
+            await mongo.ensure_event_index(),
+        )
     finally:
         await mongo.close()
 

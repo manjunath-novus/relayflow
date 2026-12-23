@@ -24,6 +24,21 @@ class MongoDB:
 
         self.database = self.client[settings.mongodb_database]
 
+        self._event_index_ready = False
+
+    async def ensure_event_index(self) -> str:
+        """Fail closed on the first keyed write if uniqueness cannot be enforced."""
+        name = "tenant_event_idempotency"
+        if not self._event_index_ready:
+            await self.database.events.create_index(
+                [("tenant_id", 1), ("idempotency_key", 1)],
+                unique=True,
+                partialFilterExpression={"idempotency_key": {"$type": "string"}},
+                name=name,
+            )
+            self._event_index_ready = True
+        return name
+
     async def ping(self) -> bool:
         """Check whether MongoDB is reachable."""
         try:

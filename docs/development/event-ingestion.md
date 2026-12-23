@@ -27,8 +27,35 @@ This phase does not enqueue jobs, contact destinations or guarantee delivery.
 - 422 if more than 1,000 subscriptions match. No partial list is saved.
 - 503 on a database error. A timeout may occur after a write succeeds.
 
-Each accepted POST creates a new event. Avoid retrying ambiguous writes until
-idempotency support is available.
+## Retrying safely
+
+Supply one Idempotency-Key header for each logical publish. Use 1 to 128
+ASCII letters, digits, periods, colons, underscores or hyphens. Omit it only
+when each call should create a new event. Keep keys free of secrets.
+
+- Same tenant, key and event return the original 202 receipt with the same
+  event ID, Location and subscription count, even if subscriptions change.
+- A different event with the same tenant and key returns 409.
+- Different tenants can reuse a key. Key retention follows event retention.
+- After a timeout, retry the same request with the original key.
+
+The fingerprint covers type and data. Object field order and JSON whitespace
+are ignored. Array order matters. Numeric values follow Python JSON parsing
+and serialization, so 1 and 1.0 are distinct. No Unicode normalization is applied.
+
+Run the index setup command after rebuilding the API.
+
+    docker compose exec -T api python -m relayflow.indexes
+
+The tenant_event_idempotency unique partial index covers tenant_id and
+idempotency_key only for string keys. The application ensures the index on
+the first keyed write per process. The database account needs index creation
+permission. Do not remove this index while the service is running.
+
+A lookup is only a fast path. If simultaneous requests both miss, the unique
+index admits one insert. A duplicate writer reads the winner and checks its
+fingerprint before returning the receipt. This protects ingestion only.
+It cannot guarantee exactly-once effects at the receiving HTTP endpoint.
 
 ## Local checks
 

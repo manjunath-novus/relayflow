@@ -1,5 +1,6 @@
 """Event contracts and bounded JSON validation."""
 
+import hashlib
 import json
 import math
 from datetime import datetime
@@ -59,3 +60,15 @@ def decode_event(raw: bytes) -> EventInput:
     # Reject unpaired surrogate escapes before reaching the BSON encoder.
     json.dumps(obj, ensure_ascii=False).encode("utf-8")
     return EventInput.model_validate(obj)
+
+
+def fingerprint(event: EventInput) -> str:
+    """Ignore JSON formatting and object order, preserve array order."""
+    encoded = json.dumps(
+        event.model_dump(),
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()

@@ -4,7 +4,15 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from relayflow.core.events import MAX_MATCHES, EventInput, Receipt, StoredEvent
+from pymongo.errors import DuplicateKeyError
+
+from relayflow.core.events import (
+    MAX_MATCHES,
+    EventInput,
+    Receipt,
+    StoredEvent,
+    fingerprint,
+)
 from relayflow.db.mongodb import MongoDB
 
 
@@ -12,12 +20,35 @@ class FanoutLimit(Exception):
     """Refuse partial subscription snapshots."""
 
 
+class IdempotencyConflict(Exception):
+    """The tenant already used this key with a different event."""
+
+
 class EventStore:
     def __init__(self, mongo: MongoDB, tenant_id: str) -> None:
+        self.mongo = mongo
         self.db = mongo.database
         self.tenant_id = tenant_id
 
-    async def publish(self, event: EventInput) -> Receipt:
+    async def _previous(self, key: str, signature: str) -> Receipt | None:
+        doc = await self.db.events.find_one(
+            {"tenant_id": self.tenant_id, "idempotency_key": key},
+            {"fingerprint": 1, "endpoint_ids": 1},
+        )
+        if doc is None:
+            return None
+        if doc["fingerprint"] != signature:
+            raise IdempotencyConflict
+        return Receipt(event_id=doc["_id"], matched_count=len(doc["endpoint_ids"]))
+
+    async def publish(self, event: EventInput, key: str | None = None) -> Receipt:
+        signature = ""
+        if key is not None:
+            await self.mongo.ensure_event_index()
+            signature = fingerprint(event)
+            previous = await self._previous(key, signature)
+            if previous:
+                return previous
         matches = (
             await self.db.endpoints.find(
                 {
@@ -41,7 +72,17 @@ class EventStore:
             "created_at": datetime.now(UTC),
             "endpoint_ids": [row["_id"] for row in matches],
         }
-        await self.db.events.insert_one(doc)
+        if key is not None:
+            doc.update(idempotency_key=key, fingerprint=signature)
+        try:
+            await self.db.events.insert_one(doc)
+        except DuplicateKeyError:
+            # Two requests can both miss the first lookup. MongoDB chooses the winner.
+            if key is not None:
+                winner = await self._previous(key, signature)
+                if winner:
+                    return winner
+            raise
         return Receipt(event_id=event_id, matched_count=len(matches))
 
     async def get(self, event_id: str) -> StoredEvent | None:
