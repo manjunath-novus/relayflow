@@ -5,10 +5,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
-from pymongo.errors import ConnectionFailure
+from pymongo.errors import ConnectionFailure, DuplicateKeyError
 
 from relayflow.api.tenants import current_principal
-from relayflow.core.events import MAX_BYTES, MAX_MATCHES
+from relayflow.core.events import MAX_BYTES, MAX_MATCHES, EventInput, fingerprint
 from relayflow.db.credentials import Principal
 from relayflow.db.tenants import Identity
 from relayflow.main import create_app
@@ -28,6 +28,7 @@ def account() -> Iterator[Case]:
     app.dependency_overrides[current_principal] = actor
     with patch("relayflow.main.MongoDB") as factory, TestClient(app) as client:
         factory.return_value.close = AsyncMock()
+        factory.return_value.ensure_event_index = AsyncMock()
         db = factory.return_value.database
         db.events.insert_one = AsyncMock()
         db.events.find_one = AsyncMock(return_value=None)
@@ -120,3 +121,64 @@ def test_store_failure(account: Case) -> None:
     db.events.insert_one.side_effect = ConnectionFailure("private details")
     res = http.post(URL, json=BODY)
     assert res.status_code == 503 and "private details" not in res.text
+
+
+@pytest.mark.parametrize("bad", ["", "a b", "a" * 129, "/"])
+def test_key_format(account: Case, bad: str) -> None:
+    http, db = account
+    res = http.post(URL, json=BODY, headers={"Idempotency-Key": bad})
+    assert res.status_code == 422
+    db.events.insert_one.assert_not_awaited()
+
+
+def test_repeated_header(account: Case) -> None:
+    http, _ = account
+    res = http.post(
+        URL, json=BODY, headers=[("Idempotency-Key", "a"), ("Idempotency-Key", "b")]
+    )
+    assert res.status_code == 422
+
+
+def test_cached_receipt(account: Case) -> None:
+    http, db = account
+    headers = {"Idempotency-Key": "order:17"}
+    res = http.post(
+        URL, json={"type": "order.paid", "data": {"a": 1, "b": [2, 3]}}, headers=headers
+    )
+    assert res.status_code == 202
+    doc = db.events.insert_one.await_args.args[0]
+    db.events.find_one.return_value = doc
+    again = http.post(
+        URL, json={"data": {"b": [2, 3], "a": 1}, "type": "order.paid"}, headers=headers
+    )
+    assert again.json() == res.json()
+    assert again.headers["location"] == res.headers["location"]
+    changed = {"type": "order.paid", "data": {"a": 1, "b": [3, 2]}}
+    assert http.post(URL, json=changed, headers=headers).status_code == 409
+    assert http.post(URL, json=BODY, headers=headers).status_code == 409
+    db.endpoints.find.assert_called_once()
+    db.events.insert_one.assert_awaited_once()
+
+
+@pytest.mark.parametrize("case", ["same", "different", "unrelated"])
+def test_duplicate_insert(account: Case, case: str) -> None:
+    http, db = account
+    headers = {"Idempotency-Key": "checkout-1"}
+    winner = {
+        "_id": "evt_winner",
+        "fingerprint": fingerprint(EventInput.model_validate(BODY)),
+        "endpoint_ids": ["ep_first"],
+    }
+    if case == "different":
+        winner["fingerprint"] = "different"
+    db.events.find_one.side_effect = [None, None if case == "unrelated" else winner]
+    db.events.insert_one.side_effect = DuplicateKeyError("internal duplicate")
+    res = http.post(URL, json=BODY, headers=headers)
+    assert res.status_code == {"same": 202, "different": 409, "unrelated": 503}[case]
+    if case == "same":
+        assert res.json() == {
+            "event_id": "evt_winner",
+            "matched_count": 1,
+            "status": "accepted",
+        }
+    assert "internal duplicate" not in res.text

@@ -3,7 +3,7 @@
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from pymongo.errors import PyMongoError
 
 from relayflow.api.tenants import current_principal
@@ -15,7 +15,7 @@ from relayflow.core.events import (
     decode_event,
 )
 from relayflow.db.credentials import Principal
-from relayflow.db.events import EventStore, FanoutLimit
+from relayflow.db.events import EventStore, FanoutLimit, IdempotencyConflict
 
 router = APIRouter(prefix="/v1/events", tags=["Events"])
 
@@ -57,11 +57,24 @@ async def read_event(request: Request) -> EventInput:
         }
     },
 )
-async def publish_event(request: Request, response: Response, store: Store) -> Receipt:
+async def publish_event(
+    request: Request,
+    response: Response,
+    store: Store,
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", pattern=r"^[A-Za-z0-9._:-]{1,128}$")
+    ] = None,
+) -> Receipt:
     """Persist an event and matching endpoint IDs. Delivery is not yet scheduled."""
+    if len(request.headers.getlist("idempotency-key")) > 1:
+        raise HTTPException(422, "Only one Idempotency-Key is allowed")
     event = await read_event(request)
     try:
-        receipt = await store.publish(event)
+        receipt = await store.publish(event, idempotency_key)
+    except IdempotencyConflict:
+        raise HTTPException(
+            409, "Idempotency key reused with a different event"
+        ) from None
     except FanoutLimit:
         raise HTTPException(422, "Too many matching subscriptions") from None
     response.headers["Location"] = f"/v1/events/{receipt.event_id}"
