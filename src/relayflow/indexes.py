@@ -10,7 +10,7 @@ from relayflow.db.mongodb import MongoDB
 
 async def ensure_indexes(mongo: MongoDB) -> list[str]:
     prefix = [("tenant_id", 1), ("active", 1)]
-    return await mongo.database.endpoints.create_indexes(
+    endpoint_indexes = await mongo.database.endpoints.create_indexes(
         [
             IndexModel([*prefix, ("_id", 1)], name="tenant_endpoint_page"),
             IndexModel(
@@ -18,6 +18,15 @@ async def ensure_indexes(mongo: MongoDB) -> list[str]:
             ),
         ]
     )
+    outbox_indexes = await mongo.database.outbox.create_indexes(
+        [
+            IndexModel(
+                [("status", 1), ("available_at", 1), ("created_at", 1)],
+                name="outbox_pending_schedule",
+            )
+        ]
+    )
+    return [*endpoint_indexes, *outbox_indexes]
 
 
 async def main() -> None:

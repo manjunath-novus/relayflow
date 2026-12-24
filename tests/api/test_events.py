@@ -29,8 +29,17 @@ def account() -> Iterator[Case]:
     with patch("relayflow.main.MongoDB") as factory, TestClient(app) as client:
         factory.return_value.close = AsyncMock()
         factory.return_value.ensure_event_index = AsyncMock()
+        session = MagicMock()
+        session.__aenter__ = AsyncMock(return_value=session)
+        session.__aexit__ = AsyncMock(return_value=False)
+        transaction = MagicMock()
+        transaction.__aenter__ = AsyncMock(return_value=transaction)
+        transaction.__aexit__ = AsyncMock(return_value=False)
+        session.start_transaction = AsyncMock(return_value=transaction)
+        factory.return_value.client.start_session.return_value = session
         db = factory.return_value.database
         db.events.insert_one = AsyncMock()
+        db.outbox.insert_one = AsyncMock()
         db.events.find_one = AsyncMock(return_value=None)
         db.endpoints.find.return_value.limit.return_value.to_list = AsyncMock(
             return_value=[]

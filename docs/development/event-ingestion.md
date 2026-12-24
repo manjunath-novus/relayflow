@@ -57,6 +57,20 @@ index admits one insert. A duplicate writer reads the winner and checks its
 fingerprint before returning the receipt. This protects ingestion only.
 It cannot guarantee exactly-once effects at the receiving HTTP endpoint.
 
+## Durable queue handoff
+
+Each accepted event and its pending outbox record are inserted in one MongoDB
+transaction. The outbox record uses the event ID as its own ID and stores the
+tenant, creation time, availability time, status and attempt count. A unique
+document ID prevents duplicate outbox rows for one event.
+
+This closes the database-to-queue dual-write gap. If the transaction fails,
+neither document is committed. A separate publisher can later find pending
+records using the `outbox_pending_schedule` index and send them to SQS. Queue
+publishing is not active yet, so accepted events remain stored and pending.
+MongoDB transactions require the local replica set or a transaction-capable
+MongoDB deployment.
+
 ## Local checks
 
 Use the replica-set instructions in tenant-access.md. The integration test
