@@ -1,6 +1,7 @@
 """Bounded request parsing, tenant scoping and receipt behaviour."""
 
 from collections.abc import Iterator
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -32,10 +33,11 @@ def account() -> Iterator[Case]:
         session = MagicMock()
         session.__aenter__ = AsyncMock(return_value=session)
         session.__aexit__ = AsyncMock(return_value=False)
-        transaction = MagicMock()
-        transaction.__aenter__ = AsyncMock(return_value=transaction)
-        transaction.__aexit__ = AsyncMock(return_value=False)
-        session.start_transaction = AsyncMock(return_value=transaction)
+
+        async def run_transaction(callback: Any) -> Any:
+            return await callback(session)
+
+        session.with_transaction = AsyncMock(side_effect=run_transaction)
         factory.return_value.client.start_session.return_value = session
         db = factory.return_value.database
         db.events.insert_one = AsyncMock()

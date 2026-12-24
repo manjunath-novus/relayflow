@@ -34,7 +34,11 @@ def test_endpoint_lifecycle() -> None:
             assert portal is not None
             try:
                 indexes = portal.call(ensure_indexes, mongo)
-                assert set(indexes) == {"tenant_endpoint_page", "tenant_event_page"}
+                assert set(indexes) == {
+                    "tenant_endpoint_page",
+                    "tenant_event_page",
+                    "outbox_pending_schedule",
+                }
                 assert portal.call(ensure_indexes, mongo) == indexes
                 _, first = portal.call(provision, mongo, "Alpha")
                 _, second = portal.call(provision, mongo, "Beta")
