@@ -74,8 +74,23 @@ class EventStore:
         }
         if key is not None:
             doc.update(idempotency_key=key, fingerprint=signature)
+        outbox_doc: dict[str, Any] = {
+            "_id": event_id,
+            "event_id": event_id,
+            "tenant_id": self.tenant_id,
+            "status": "pending",
+            "attempts": 0,
+            "created_at": doc["created_at"],
+            "available_at": doc["created_at"],
+        }
+
+        async def insert_documents(session: Any) -> None:
+            await self.db.outbox.insert_one(outbox_doc, session=session)
+            await self.db.events.insert_one(doc, session=session)
+
         try:
-            await self.db.events.insert_one(doc)
+            async with self.mongo.client.start_session() as session:
+                await session.with_transaction(insert_documents)
         except DuplicateKeyError:
             # Two requests can both miss the first lookup. MongoDB chooses the winner.
             if key is not None:

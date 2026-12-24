@@ -56,6 +56,14 @@ def test_subscription_snapshot() -> None:
                     mongo.database.events.find_one, {"_id": res.json()["event_id"]}
                 )
                 assert row and row["endpoint_ids"] == ["0"]
+                outbox = portal.call(
+                    mongo.database.outbox.find_one, {"_id": res.json()["event_id"]}
+                )
+                assert outbox is not None
+                assert outbox["event_id"] == res.json()["event_id"]
+                assert outbox["tenant_id"] == a.tenant_id
+                assert outbox["status"] == "pending"
+                assert outbox["attempts"] == 0
                 url = res.headers["location"]
                 assert http.get(url, headers=headers).json()["data"] == body["data"]
                 assert (

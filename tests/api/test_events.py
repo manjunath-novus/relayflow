@@ -1,6 +1,7 @@
 """Bounded request parsing, tenant scoping and receipt behaviour."""
 
 from collections.abc import Iterator
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -29,8 +30,18 @@ def account() -> Iterator[Case]:
     with patch("relayflow.main.MongoDB") as factory, TestClient(app) as client:
         factory.return_value.close = AsyncMock()
         factory.return_value.ensure_event_index = AsyncMock()
+        session = MagicMock()
+        session.__aenter__ = AsyncMock(return_value=session)
+        session.__aexit__ = AsyncMock(return_value=False)
+
+        async def run_transaction(callback: Any) -> Any:
+            return await callback(session)
+
+        session.with_transaction = AsyncMock(side_effect=run_transaction)
+        factory.return_value.client.start_session.return_value = session
         db = factory.return_value.database
         db.events.insert_one = AsyncMock()
+        db.outbox.insert_one = AsyncMock()
         db.events.find_one = AsyncMock(return_value=None)
         db.endpoints.find.return_value.limit.return_value.to_list = AsyncMock(
             return_value=[]
