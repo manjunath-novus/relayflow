@@ -8,6 +8,7 @@ webhook destinations. AWS resources are not needed for local development.
 
 ```powershell
 docker compose up -d --build
+docker compose exec -T api python -m relayflow.indexes
 docker compose ps
 docker compose logs worker --tail 50
 ```
@@ -17,18 +18,22 @@ The publisher runs continuously. A MongoDB outbox record changes from
 the message. Temporary queue errors return the record to `pending` with a
 retry time. A worker restart makes expired leases available again.
 
-## Test the local queue adapter
+## Test the adapter and publisher
 
-The standard test suite uses a Botocore stub and does not need Docker. To run
-the optional ElasticMQ integration test, start Compose and use:
+The default suite uses a Botocore stub. The integration checks use a fresh
+queue on 127.0.0.1:9324 and a temporary database on the local replica set.
+Compose injects dummy AWS credentials into the worker. Pytest supplies its
+own credentials. Keep AWS variables out of RelayFlow's strict .env file.
+With the services running, run both checks in PowerShell.
 
 ```powershell
 $env:RELAYFLOW_TEST_SQS = "1"
+$env:RELAYFLOW_TEST_MONGO = "1"
 try {
     uv run pytest -v tests/integration/test_sqs_local.py -W error
 }
 finally {
-    Remove-Item Env:RELAYFLOW_TEST_SQS
+    Remove-Item Env:RELAYFLOW_TEST_SQS, Env:RELAYFLOW_TEST_MONGO
 }
 ```
 

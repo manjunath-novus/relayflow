@@ -39,6 +39,12 @@ def test_default_settings() -> None:
     assert settings.log_level == "INFO"
 
 
+def test_example_env_loads(tmp_path: Path) -> None:
+    example = Path(__file__).resolve().parents[2] / ".env.example"
+    (tmp_path / ".env").write_bytes(example.read_bytes())
+    assert Settings().app_name == "RelayFlow"
+
+
 def test_environment_override(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
