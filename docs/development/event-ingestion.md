@@ -6,15 +6,17 @@ Send a bearer token and an application/json body to POST /v1/events.
 {"type":"order.paid","data":{"order_id":"ORD-1024","amount":2499}}
 ```
 
-The server returns 202 after MongoDB acknowledges the event insert. The
-receipt contains event_id, status (accepted) and matched_count. Follow the
+For a new event the server returns 202 after MongoDB commits the event
+and its outbox record. The receipt contains event_id, status (accepted)
+and matched_count. Follow the
 Location header with the same tenant's credentials to read the event.
 Other tenants receive 404. The response excludes internal routing details.
 
 The stored endpoint IDs reflect active subscriptions read when accepting the
 event. Zero matches are allowed. Subscription lookup and insert are separate
 operations, so a simultaneous change may affect which IDs are captured.
-This phase does not enqueue jobs, contact destinations or guarantee delivery.
+The publisher queues the event ID asynchronously. A 202 response confirms
+storage. Webhook delivery is a separate step.
 
 ## Limits and errors
 
@@ -64,12 +66,18 @@ transaction. The outbox record uses the event ID as its own ID and stores the
 tenant, creation time, availability time, status and attempt count. A unique
 document ID prevents duplicate outbox rows for one event.
 
-This closes the database-to-queue dual-write gap. If the transaction fails,
-neither document is committed. A separate publisher can later find pending
-records using the `outbox_pending_schedule` index and send them to SQS. Queue
-publishing is not active yet, so accepted events remain stored and pending.
+If the transaction aborts, neither document is committed. The
+`outbox_pending_schedule` index supports polling for pending records.
 MongoDB transactions require the local replica set or a transaction-capable
 MongoDB deployment.
+
+The publisher leases due records atomically, sends only the event ID to the
+standard SQS queue, and marks the record published after SQS acknowledges it.
+Failed sends return to pending with exponential backoff and jitter. If SQS
+accepts a message and the publisher crashes before MongoDB records success,
+the lease can expire and the message can be sent again. Queue processing must
+therefore deduplicate by event ID. This handoff provides at-least-once queue
+publication, not exactly-once delivery to a webhook endpoint.
 
 ## Local checks
 

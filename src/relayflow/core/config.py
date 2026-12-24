@@ -55,6 +55,16 @@ class Settings(BaseSettings):
         le=30000,
     )
 
+    aws_region: str = "us-east-1"
+
+    sqs_endpoint_url: str | None = None
+
+    sqs_queue_url: str = ""
+
+    outbox_poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
+
+    outbox_lease_seconds: int = Field(default=30, ge=5, le=300)
+
 
 @lru_cache
 def get_settings() -> Settings:

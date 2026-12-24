@@ -44,6 +44,16 @@ services:
       - relayflow_network
     restart: "no"
 
+  elasticmq:
+    image: softwaremill/elasticmq:1.7.1
+    ports:
+      - "127.0.0.1:9324:9324"
+    volumes:
+      - ./infra/elasticmq/elasticmq.conf:/opt/elasticmq.conf:ro
+    networks:
+      - relayflow_network
+    restart: unless-stopped
+
   api:
     build:
       context: .
@@ -73,6 +83,35 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["python", "-m", "relayflow.outbox"]
+    environment:
+      RELAYFLOW_APP_NAME: RelayFlow
+      RELAYFLOW_ENVIRONMENT: development
+      RELAYFLOW_LOG_LEVEL: INFO
+      RELAYFLOW_MONGODB_URI: "mongodb://mongodb:27017/?replicaSet=rs0"
+      RELAYFLOW_MONGODB_DATABASE: relayflow
+      RELAYFLOW_MONGODB_MAX_POOL_SIZE: "20"
+      RELAYFLOW_MONGODB_TIMEOUT_MS: "3000"
+      RELAYFLOW_AWS_REGION: us-east-1
+      RELAYFLOW_SQS_ENDPOINT_URL: http://elasticmq:9324
+      RELAYFLOW_SQS_QUEUE_URL: http://elasticmq:9324/000000000000/relayflow-events
+      RELAYFLOW_OUTBOX_POLL_INTERVAL_SECONDS: "1"
+      RELAYFLOW_OUTBOX_LEASE_SECONDS: "30"
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+    depends_on:
+      mongodb-init:
+        condition: service_completed_successfully
+      elasticmq:
+        condition: service_started
+    networks:
+      - relayflow_network
     restart: unless-stopped
 
 networks:
