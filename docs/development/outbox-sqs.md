@@ -1,0 +1,46 @@
+# Local outbox and SQS publisher
+
+The `worker` service reads committed outbox records and publishes an event ID
+to the local ElasticMQ SQS-compatible queue. It does not send HTTP requests to
+webhook destinations. AWS resources are not needed for local development.
+
+## Start the services
+
+```powershell
+docker compose up -d --build
+docker compose ps
+docker compose logs worker --tail 50
+```
+
+The publisher runs continuously. A MongoDB outbox record changes from
+`pending` to `publishing` while leased, then to `published` after SQS accepts
+the message. Temporary queue errors return the record to `pending` with a
+retry time. A worker restart makes expired leases available again.
+
+## Test the local queue adapter
+
+The standard test suite uses a Botocore stub and does not need Docker. To run
+the optional ElasticMQ integration test, start Compose and use:
+
+```powershell
+$env:RELAYFLOW_TEST_SQS = "1"
+try {
+    uv run pytest -v tests/integration/test_sqs_local.py -W error
+}
+finally {
+    Remove-Item Env:RELAYFLOW_TEST_SQS
+}
+```
+
+## Delivery semantics
+
+The outbox lease prevents two live publishers from owning the same record at
+once. A lease can expire while a slow or interrupted send is still in flight.
+SQS may also accept a message before the publisher loses the response. In
+either case the record can be published more than once. Consumers must treat
+the event ID as an idempotency key. The SQS publisher uses a standard queue,
+which also has at-least-once delivery semantics.
+
+Messages contain only the event ID. A future delivery worker will load the
+stored event and its endpoint snapshot from MongoDB. No webhook delivery,
+delivery retry policy, or dead-letter queue is implemented in this phase.

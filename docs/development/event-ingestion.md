@@ -71,6 +71,14 @@ publishing is not active yet, so accepted events remain stored and pending.
 MongoDB transactions require the local replica set or a transaction-capable
 MongoDB deployment.
 
+The publisher leases due records atomically, sends only the event ID to the
+standard SQS queue, and marks the record published after SQS acknowledges it.
+Failed sends return to pending with exponential backoff and jitter. If SQS
+accepts a message and the publisher crashes before MongoDB records success,
+the lease can expire and the message can be sent again. Queue processing must
+therefore deduplicate by event ID. This handoff provides at-least-once queue
+publication, not exactly-once delivery to a webhook endpoint.
+
 ## Local checks
 
 Use the replica-set instructions in tenant-access.md. The integration test
