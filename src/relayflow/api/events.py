@@ -3,10 +3,11 @@
 from collections.abc import AsyncIterator
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pymongo.errors import PyMongoError
 
 from relayflow.api.tenants import current_principal
+from relayflow.core.deliveries import DeliveryPage
 from relayflow.core.events import (
     MAX_BYTES,
     EventInput,
@@ -15,6 +16,7 @@ from relayflow.core.events import (
     decode_event,
 )
 from relayflow.db.credentials import Principal
+from relayflow.db.deliveries import DeliveryStore
 from relayflow.db.events import EventStore, FanoutLimit, IdempotencyConflict
 
 router = APIRouter(prefix="/v1/events", tags=["Events"])
@@ -88,3 +90,21 @@ async def get_event(event_id: str, response: Response, store: Store) -> StoredEv
         raise HTTPException(404, "Event not found")
     response.headers["Cache-Control"] = "no-store"
     return event
+
+
+@router.get("/{event_id}/deliveries")
+async def deliveries(
+    event_id: str,
+    response: Response,
+    store: Store,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor: Annotated[str | None, Query(max_length=128)] = None,
+) -> DeliveryPage:
+    """List delivery outcomes for an event owned by the authenticated tenant."""
+    page = await DeliveryStore(store.mongo).page(
+        store.tenant_id, event_id, cursor, limit
+    )
+    if page is None:
+        raise HTTPException(404, "Event not found")
+    response.headers["Cache-Control"] = "no-store"
+    return page

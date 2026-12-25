@@ -51,16 +51,17 @@ jobs:
       - name: Run static type checks
         run: uv run mypy
 
-      - name: Start local MongoDB replica set
+      - name: Start local MongoDB replica set and ElasticMQ
         run: |
-          docker compose up -d --wait mongodb
+          docker compose up -d --wait mongodb elasticmq
           docker compose run --rm --no-deps mongodb-init
 
-      - name: Run automated tests including MongoDB transactions
+      - name: Run tests with local MongoDB, ElasticMQ and HTTPS
         env:
           RELAYFLOW_TEST_MONGO: "1"
+          RELAYFLOW_TEST_SQS: "1"
         run: uv run pytest -v -W error
 
-      - name: Stop CI database
+      - name: Stop CI services
         if: always()
         run: docker compose down

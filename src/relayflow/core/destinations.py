@@ -1,4 +1,4 @@
-"""Registration checks only. A delivery worker must validate its own connection."""
+"""Shared address validation at registration and at each delivery."""
 
 import asyncio
 import re
@@ -42,7 +42,7 @@ async def resolve(host: str) -> set[str]:
     return {str(result[4][0]) for result in results}
 
 
-async def check_destination(url: HttpUrl) -> None:
+async def check_destination(url: HttpUrl) -> str:
     host = url.host or ""
     labels = host.split(".")
     if (
@@ -77,3 +77,5 @@ async def check_destination(url: HttpUrl) -> None:
         raise ResolutionUnavailable from None
     if not answers or not all(_public(value) for value in answers):
         raise UnsafeDestination
+    # Prefer IPv4 when available and pass the selected IP to the socket.
+    return min(answers, key=lambda value: (":" in value, value))

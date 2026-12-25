@@ -53,6 +53,19 @@ def test_public_access_denied() -> None:
     with TestClient(create_app()) as http:
         assert http.post(URL, json=BODY).status_code == 401
         assert http.get(URL + "/evt_unknown").status_code == 401
+        assert http.get(URL + "/evt_unknown/deliveries").status_code == 401
+
+
+def test_delivery_access(account: Case) -> None:
+    http, db = account
+    path = URL + "/evt_unknown/deliveries"
+    assert http.get(path).status_code == 404
+    db.events.find_one.assert_awaited_once_with(
+        {"tenant_id": "alpha", "_id": "evt_unknown"}, {"_id": 1}
+    )
+    db.events.find_one.side_effect = ConnectionFailure("private detail")
+    response = http.get(path)
+    assert response.status_code == 503 and "private detail" not in response.text
 
 
 @pytest.mark.parametrize(
@@ -101,7 +114,8 @@ def test_snapshot_and_retrieval(account: Case) -> None:
     ]
     res = http.post(URL, json=BODY, headers={"X-Tenant-ID": "beta"})
     db.endpoints.find.assert_called_once_with(
-        {"tenant_id": "alpha", "active": True, "event_types": "order.paid"}, {"_id": 1}
+        {"tenant_id": "alpha", "active": True, "event_types": "order.paid"},
+        {"_id": 1, "revision": 1},
     )
     assert res.status_code == 202 and res.json()["matched_count"] == 1
     doc = db.events.insert_one.await_args.args[0]

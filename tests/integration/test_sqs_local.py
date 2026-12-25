@@ -3,20 +3,30 @@
 import asyncio
 import json
 import os
+import shutil
+import ssl
+import subprocess
 from collections.abc import Iterator
 from contextlib import closing
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
 from uuid import uuid4
 
 import boto3
 import pytest
-from pydantic import SecretStr
+from pydantic import HttpUrl, SecretStr
 
 from relayflow.consumer import consume_one
 from relayflow.core.config import Settings
+from relayflow.core.endpoints import EndpointConfig
 from relayflow.core.events import EventInput
 from relayflow.db.deliveries import DeliveryStore
+from relayflow.db.endpoints import EndpointStore
 from relayflow.db.events import EventStore
 from relayflow.db.mongodb import MongoDB
+from relayflow.delivery import DeliveryWorker
+from relayflow.https import WebhookSender
 from relayflow.outbox import OutboxPublisher
 from relayflow.queue.sqs import SQSQueue
 
@@ -146,3 +156,126 @@ async def test_consumer_redelivery(local_queue: Settings) -> None:
             await mongo.client.drop_database(local_queue.mongodb_database)
         finally:
             await mongo.close()
+
+
+def local_tls(tmp_path: Path, sender: WebhookSender) -> ssl.SSLContext:
+    binary = shutil.which("openssl")
+    if not binary:
+        git = Path(os.getenv("PROGRAMFILES", r"C:\Program Files")) / "Git"
+        candidate = git / "usr" / "bin" / "openssl.exe"
+        if not candidate.exists():
+            pytest.skip("Local HTTPS test requires openssl or Git for Windows")
+        binary = str(candidate)
+    cert, key, config = (
+        tmp_path / name for name in ("cert.pem", "key.pem", "cert.cnf")
+    )
+    config.write_text(
+        "[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=extensions\n"
+        "[dn]\nCN=hooks.example.com\n[extensions]\n"
+        "subjectAltName=DNS:hooks.example.com\n",
+        encoding="ascii",
+    )
+    subprocess.run(
+        [
+            binary,
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-keyout",
+            str(key),
+            "-out",
+            str(cert),
+            "-config",
+            str(config),
+        ],
+        capture_output=True,
+        check=True,
+    )
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    sender.context.load_verify_locations(cafile=str(cert))
+    return context
+
+
+@pytest.mark.skipif(
+    os.getenv("RELAYFLOW_TEST_MONGO") != "1", reason="local MongoDB opt-in"
+)
+@pytest.mark.asyncio
+async def test_event_to_local_https(local_queue: Settings, tmp_path: Path) -> None:
+    sender = WebhookSender()
+    tls = local_tls(tmp_path, sender)
+    requests: list[tuple[bytes, bytes]] = []
+
+    async def handle(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        try:
+            headers = await reader.readuntil(b"\r\n\r\n")
+            length = next(
+                int(line.split(b":")[1])
+                for line in headers.splitlines()
+                if line.lower().startswith(b"content-length:")
+            )
+            requests.append((headers, await reader.readexactly(length)))
+            writer.write(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    async with await asyncio.start_server(handle, "127.0.0.1", 0, ssl=tls) as server:
+        local_port = server.sockets[0].getsockname()[1]
+
+        async def dial(
+            ip: str, port: int, **kwargs: Any
+        ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+            assert (ip, port, kwargs["server_hostname"]) == (
+                "1.1.1.1",
+                443,
+                "hooks.example.com",
+            )
+            return await asyncio.open_connection("127.0.0.1", local_port, **kwargs)
+
+        mongo = MongoDB(local_queue)
+        queue = SQSQueue(local_queue)
+        try:
+            config = EndpointConfig(
+                url=HttpUrl("https://hooks.example.com/hook"),
+                event_types=["order.paid"],
+            )
+            endpoint = await EndpointStore(mongo, "alpha").create(config)
+            event = EventInput(type="order.paid", data={"order": 17})
+            receipt = await EventStore(mongo, "alpha").publish(event)
+            assert await OutboxPublisher(mongo, queue, local_queue).publish_one()
+            jobs = DeliveryStore(mongo)
+            assert await consume_one(queue, jobs)
+            worker = DeliveryWorker(jobs, sender, 5)
+            with (
+                patch("relayflow.core.destinations.resolve", return_value={"1.1.1.1"}),
+                patch("relayflow.https.open_connection", side_effect=dial),
+            ):
+                assert await worker.deliver_one()
+                assert await jobs.schedule(receipt.event_id)
+                assert not await worker.deliver_one()
+            [(headers, body)] = requests
+            assert headers.startswith(b"POST /hook HTTP/1.1\r\n")
+            assert b"Host: hooks.example.com\r\n" in headers
+            delivery_id = f"dlv_{receipt.event_id}_{endpoint.endpoint_id}"
+            assert f"X-RelayFlow-Delivery: {delivery_id}\r\n".encode() in headers
+            assert json.loads(body) == {
+                "event_id": receipt.event_id,
+                **event.model_dump(),
+            }
+            row = await mongo.database.deliveries.find_one({"_id": delivery_id})
+            assert row and row["status"] == "delivered" and row["attempts"] == 1
+            assert row["history"][0]["http_status"] == 204
+        finally:
+            queue.client.close()
+            try:
+                await mongo.client.drop_database(local_queue.mongodb_database)
+            finally:
+                await mongo.close()

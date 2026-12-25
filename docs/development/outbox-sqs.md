@@ -46,6 +46,6 @@ either case the record can be published more than once. Consumers must treat
 the event ID as an idempotency key. The SQS publisher uses a standard queue,
 which also has at-least-once delivery semantics.
 
-Messages contain only the event ID. A future delivery worker will load the
-stored event and its endpoint snapshot from MongoDB. No webhook delivery,
-delivery retry policy, or dead-letter queue is implemented in this phase.
+Messages contain only the event ID. The [consumer](sqs-consumer.md) expands
+each reference into durable jobs. The [delivery worker](webhook-delivery.md)
+handles outbound HTTPS separately. A queue redrive policy is still pending.

@@ -118,6 +118,21 @@ services:
     <<: *queue-worker
     command: ["python", "-m", "relayflow.consumer"]
 
+  delivery:
+    profiles: ["delivery"]
+    build: .
+    command: ["python", "-m", "relayflow.delivery"]
+    environment:
+      RELAYFLOW_MONGODB_URI: "mongodb://mongodb:27017/?replicaSet=rs0"
+      RELAYFLOW_DELIVERY_CONCURRENCY: "4"
+      RELAYFLOW_DELIVERY_TIMEOUT_SECONDS: "5"
+    depends_on:
+      mongodb-init:
+        condition: service_completed_successfully
+    networks:
+      - relayflow_network
+    restart: unless-stopped
+
 networks:
   relayflow_network:
     driver: bridge
