@@ -65,7 +65,7 @@ async def publish_event(
         str | None, Header(alias="Idempotency-Key", pattern=r"^[A-Za-z0-9._:-]{1,128}$")
     ] = None,
 ) -> Receipt:
-    """Persist an event and matching endpoint IDs. Delivery is not yet scheduled."""
+    """Accept an event and record its pending queue publication."""
     if len(request.headers.getlist("idempotency-key")) > 1:
         raise HTTPException(422, "Only one Idempotency-Key is allowed")
     event = await read_event(request)
