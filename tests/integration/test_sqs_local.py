@@ -11,8 +11,10 @@ import boto3
 import pytest
 from pydantic import SecretStr
 
+from relayflow.consumer import consume_one
 from relayflow.core.config import Settings
 from relayflow.core.events import EventInput
+from relayflow.db.deliveries import DeliveryStore
 from relayflow.db.events import EventStore
 from relayflow.db.mongodb import MongoDB
 from relayflow.outbox import OutboxPublisher
@@ -87,6 +89,59 @@ async def test_outbox_to_elasticmq(local_queue: Settings) -> None:
         assert await store.publish(event, "order-17") == receipt
         assert not await publisher.publish_one()
     finally:
+        try:
+            await mongo.client.drop_database(local_queue.mongodb_database)
+        finally:
+            await mongo.close()
+
+
+@pytest.mark.skipif(
+    os.getenv("RELAYFLOW_TEST_MONGO") != "1", reason="local MongoDB opt-in"
+)
+@pytest.mark.asyncio
+async def test_consumer_redelivery(local_queue: Settings) -> None:
+    mongo = MongoDB(local_queue)
+    db = mongo.database
+    queue = SQSQueue(local_queue)
+    try:
+        jobs = DeliveryStore(mongo)
+        await jobs.ensure_indexes()
+        event_id = "evt_" + uuid4().hex
+        await db.events.insert_one(
+            {"_id": event_id, "tenant_id": "alpha", "endpoint_ids": ["ep_a", "ep_b"]}
+        )
+        await asyncio.to_thread(queue.send_event, event_id)
+        assert await consume_one(queue, jobs)
+        assert await db.deliveries.count_documents({"tenant_id": "alpha"}) == 2
+        await db.deliveries.update_one(
+            {"endpoint_id": "ep_a"},
+            {
+                "$set": {"status": "delivered", "attempts": 1},
+                "$unset": {"available_at": ""},
+            },
+        )
+        await db.deliveries.delete_one({"endpoint_id": "ep_b"})
+        await asyncio.to_thread(queue.send_event, event_id)
+        assert await consume_one(queue, jobs)
+        assert all(await asyncio.gather(*(jobs.schedule(event_id) for _ in range(4))))
+        assert await db.deliveries.count_documents({}) == 2
+        assert (
+            await db.deliveries.count_documents({"status": "delivered", "attempts": 1})
+            == 1
+        )
+        assert (
+            await db.deliveries.count_documents({"status": "pending", "attempts": 0})
+            == 1
+        )
+        empty = "evt_" + uuid4().hex
+        await db.events.insert_one(
+            {"_id": empty, "tenant_id": "beta", "endpoint_ids": []}
+        )
+        assert await jobs.schedule(empty)
+        assert await db.deliveries.count_documents({"tenant_id": "beta"}) == 0
+        assert not await jobs.schedule("evt_missing")
+    finally:
+        queue.client.close()
         try:
             await mongo.client.drop_database(local_queue.mongodb_database)
         finally:

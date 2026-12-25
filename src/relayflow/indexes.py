@@ -5,6 +5,7 @@ import asyncio
 from pymongo import IndexModel
 
 from relayflow.core.config import get_settings
+from relayflow.db.deliveries import DeliveryStore
 from relayflow.db.mongodb import MongoDB
 
 
@@ -36,6 +37,7 @@ async def main() -> None:
             "Indexes ready",
             *await ensure_indexes(mongo),
             await mongo.ensure_event_index(),
+            *await DeliveryStore(mongo).ensure_indexes(),
         )
     finally:
         await mongo.close()

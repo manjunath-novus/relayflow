@@ -85,7 +85,7 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-  worker:
+  worker: &queue-worker
     build:
       context: .
       dockerfile: Dockerfile
@@ -113,6 +113,10 @@ services:
     networks:
       - relayflow_network
     restart: unless-stopped
+
+  consumer:
+    <<: *queue-worker
+    command: ["python", "-m", "relayflow.consumer"]
 
 networks:
   relayflow_network:
