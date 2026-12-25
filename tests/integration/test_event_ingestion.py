@@ -1,14 +1,22 @@
 """Exercise the ingestion API on an isolated local replica-set database."""
 
+import asyncio
 import os
+from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from pydantic import SecretStr
+from pydantic import HttpUrl, SecretStr
 
 from relayflow.core.config import Settings
+from relayflow.core.deliveries import Outcome
+from relayflow.core.endpoints import EndpointConfig
+from relayflow.core.events import EventInput
+from relayflow.db.deliveries import DeliveryStore
+from relayflow.db.endpoints import EndpointStore
+from relayflow.db.events import EventStore
 from relayflow.db.mongodb import MongoDB
 from relayflow.db.tenants import provision
 from relayflow.main import create_app
@@ -72,5 +80,93 @@ def test_subscription_snapshot() -> None:
                     ).status_code
                     == 404
                 )
+                jobs = DeliveryStore(mongo)
+                path = url + "/deliveries"
+                assert http.get(path, headers=headers).json()["items"] == []
+                assert portal.call(jobs.schedule, row["_id"])
+                claim = portal.call(jobs.claim)
+                assert claim
+                second = {**rows[0], "_id": "10"}
+                portal.call(mongo.database.endpoints.insert_one, second)
+                again = http.post("/v1/events", json=body, headers=headers)
+                assert portal.call(jobs.schedule, again.json()["event_id"])
+                page_url = again.headers["location"] + "/deliveries?limit=1"
+                page = http.get(page_url, headers=headers).json()
+                assert len(page["items"]) == 1 and page["next_cursor"]
+                last = http.get(
+                    page_url + "&cursor=" + page["next_cursor"], headers=headers
+                ).json()
+                assert last["next_cursor"] is None and len(last["items"]) == 1
+                assert last["items"] != page["items"]
+                reply = http.get(path, headers=headers)
+                assert reply.headers["cache-control"] == "no-store"
+                assert claim.token not in reply.text
+                assert "tenant_id" not in reply.text
+                assert reply.json()["items"][0]["status"] == "sending"
+                assert (
+                    http.get(
+                        path, headers={"Authorization": "Bearer " + other.token}
+                    ).status_code
+                    == 404
+                )
+                assert http.get(path + "?limit=0", headers=headers).status_code == 422
+                assert portal.call(jobs.finish, claim, Outcome("delivered", 204))
+                result = http.get(path, headers=headers).json()["items"][0]
+                assert result["status"] == "delivered" and result["http_status"] == 204
             finally:
                 portal.call(mongo.client.drop_database, name)
+
+
+@pytest.mark.skipif(
+    os.getenv("RELAYFLOW_TEST_MONGO") != "1", reason="local MongoDB opt-in"
+)
+@pytest.mark.asyncio
+async def test_claim_recovery_and_destination_changes() -> None:
+    name = "rf_test_" + uuid4().hex
+    port = int(os.getenv("RELAYFLOW_TEST_PORT", "27018"))
+    uri = f"mongodb://127.0.0.1:{port}/?replicaSet=rs0&directConnection=true"
+    mongo = MongoDB(Settings(mongodb_uri=SecretStr(uri), mongodb_database=name))
+    try:
+        jobs = DeliveryStore(mongo)
+        await jobs.ensure_indexes()
+        endpoints = EndpointStore(mongo, "alpha")
+        events = EventStore(mongo, "alpha")
+        config = EndpointConfig(
+            url=HttpUrl("https://example.com/old"), event_types=["order.paid"]
+        )
+        ep = await endpoints.create(config)
+        event = EventInput(type="order.paid", data={})
+        assert await jobs.schedule((await events.publish(event)).event_id)
+        claims = await asyncio.gather(*(jobs.claim() for _ in range(5)))
+        [old] = [job for job in claims if job]
+        assert await jobs.load(old)
+        await mongo.database.events.update_one(
+            {"_id": old.event_id}, {"$unset": {"endpoint_revisions": ""}}
+        )
+        assert await jobs.load(old) is None
+        await mongo.database.events.update_one(
+            {"_id": old.event_id}, {"$set": {"endpoint_revisions": {}}}
+        )
+        await jobs.jobs.update_one(
+            {"_id": old.delivery_id},
+            {"$set": {"available_at": datetime(2000, 1, 1, tzinfo=UTC)}},
+        )
+        new = await jobs.claim()
+        assert new and new.delivery_id == old.delivery_id and new.token != old.token
+        assert not await jobs.finish(old, Outcome("delivered", 200))
+        changed = EndpointConfig(
+            url=HttpUrl("https://example.com/new"), event_types=["order.paid"]
+        )
+        assert await endpoints.replace(ep.endpoint_id, changed)
+        assert await jobs.load(new) is None
+        assert await jobs.finish(new, Outcome("skipped", reason="inactive_or_changed"))
+        assert await jobs.schedule((await events.publish(event)).event_id)
+        fresh = await jobs.claim()
+        assert fresh and await jobs.load(fresh)
+        assert await endpoints.deactivate(ep.endpoint_id)
+        assert await jobs.load(fresh) is None
+    finally:
+        try:
+            await mongo.client.drop_database(name)
+        finally:
+            await mongo.close()

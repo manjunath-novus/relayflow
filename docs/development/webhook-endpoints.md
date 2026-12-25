@@ -44,10 +44,9 @@ budget. Every address it returns must pass the public-address checks.
 Unsafe or unknown destinations return 422. Temporary resolver errors return
 503. No outbound HTTP request occurs during registration.
 
-DNS can change after registration. Before sending, the worker must repeat
-validation, connect only to a validated address while retaining hostname
-verification for TLS, disable redirects and enforce network egress rules.
-Previously stored records are not retroactively validated by this change.
+The [delivery worker](webhook-delivery.md) resolves the hostname again before
+each POST and connects to a checked IP with TLS hostname verification.
+Set separate network egress restrictions before production use.
 
 ## List endpoints
 

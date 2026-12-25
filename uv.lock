@@ -917,6 +917,7 @@ source = { editable = "." }
 dependencies = [
     { name = "boto3" },
     { name = "fastapi" },
+    { name = "h11" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pymongo" },
@@ -937,6 +938,7 @@ dev = [
 requires-dist = [
     { name = "boto3", specifier = ">=1.42,<2" },
     { name = "fastapi", specifier = ">=0.168.3" },
+    { name = "h11", specifier = ">=0.16,<1" },
     { name = "pydantic", specifier = ">=2.14.4" },
     { name = "pydantic-settings", specifier = ">=2.16.4" },
     { name = "pymongo", specifier = ">=4.13,<5" },

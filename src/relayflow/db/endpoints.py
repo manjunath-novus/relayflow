@@ -54,7 +54,7 @@ class EndpointStore:
     ) -> Endpoint | None:
         doc = await self.collection.find_one_and_update(
             {**self._scope(endpoint_id), "active": True},
-            {"$set": config.model_dump(mode="json")},
+            {"$set": {**config.model_dump(mode="json"), "revision": uuid4().hex}},
             return_document=ReturnDocument.AFTER,
         )
         return _public(doc) if doc else None

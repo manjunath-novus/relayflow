@@ -55,6 +55,9 @@ class Settings(BaseSettings):
         le=30000,
     )
 
+    delivery_concurrency: int = Field(default=4, ge=1, le=32)
+    delivery_timeout_seconds: float = Field(default=5, ge=0.1, le=10)
+
     aws_region: str = "us-east-1"
 
     sqs_endpoint_url: str | None = None

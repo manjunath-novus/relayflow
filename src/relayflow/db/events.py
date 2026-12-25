@@ -56,7 +56,7 @@ class EventStore:
                     "active": True,
                     "event_types": event.type,
                 },
-                {"_id": 1},
+                {"_id": 1, "revision": 1},
             )
             .limit(MAX_MATCHES + 1)
             .to_list()
@@ -71,6 +71,9 @@ class EventStore:
             "data": event.data,
             "created_at": datetime.now(UTC),
             "endpoint_ids": [row["_id"] for row in matches],
+            "endpoint_revisions": {
+                row["_id"]: row["revision"] for row in matches if "revision" in row
+            },
         }
         if key is not None:
             doc.update(idempotency_key=key, fingerprint=signature)
