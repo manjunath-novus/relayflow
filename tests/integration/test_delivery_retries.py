@@ -79,6 +79,13 @@ async def test_due_time_survives_duplicate_and_restart(
     assert row and row["status"] == "failed" and row["exhausted"]
     assert "available_at" not in row and "lease_token" not in row
     assert [h["attempt"] for h in row["history"]] == [1, 2]
+    failed = await jobs.page("alpha", "evt_a", None, 10, exhausted_only=True)
+    assert failed and failed.items[0].exhausted
+    history = await jobs.history("alpha", "evt_a", second.delivery_id)
+    assert history and history.exhausted and len(history.items) == 2
+    assert history.items[0].next_retry_at == view.next_retry_at
+    assert history.items[1].next_retry_at is None
+    assert not await jobs.history("beta", "evt_a", second.delivery_id)
     assert not await jobs.claim()
 
 

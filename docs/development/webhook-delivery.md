@@ -115,5 +115,7 @@ Each item exposes delivery_id, endpoint_id, status, attempts, http_status,
 reason, finished_at, next_retry_at and exhausted. A retrying job shows the
 last result and its next due time. Exhausted identifies a failed job that
 used its retry budget. No payload, endpoint URL or lease token is exposed.
+Use exhausted_only=true to filter exhausted jobs. See [attempt history](dead-letters.md)
+for individual outcomes and the separate queue failure path.
 The tenant_event_deliveries index supports paging. The partial deliveries_due
 index omits completed jobs by indexing only records with available_at.

@@ -9,7 +9,14 @@ from uuid import uuid4
 from pymongo import IndexModel, ReturnDocument, UpdateOne
 from pymongo.write_concern import WriteConcern
 
-from relayflow.core.deliveries import Claim, DeliveryPage, DeliveryView, Outcome
+from relayflow.core.deliveries import (
+    AttemptHistory,
+    AttemptView,
+    Claim,
+    DeliveryPage,
+    DeliveryView,
+    Outcome,
+)
 from relayflow.core.endpoints import EndpointConfig
 from relayflow.core.retries import RetryPolicy, retryable
 from relayflow.db.mongodb import MongoDB
@@ -184,13 +191,21 @@ class DeliveryStore:
         return result.matched_count == 1
 
     async def page(
-        self, tenant_id: str, event_id: str, cursor: str | None, limit: int
+        self,
+        tenant_id: str,
+        event_id: str,
+        cursor: str | None,
+        limit: int,
+        *,
+        exhausted_only: bool = False,
     ) -> DeliveryPage | None:
         if not await self.db.events.find_one(
             {"tenant_id": tenant_id, "_id": event_id}, {"_id": 1}
         ):
             return None
         query: dict[str, Any] = {"tenant_id": tenant_id, "event_id": event_id}
+        if exhausted_only:
+            query["exhausted"] = True
         if cursor:
             query["_id"] = {"$gt": cursor}
         rows = (
@@ -211,4 +226,26 @@ class DeliveryStore:
         return DeliveryPage(
             items=views,
             next_cursor=rows[limit - 1]["_id"] if len(rows) > limit else None,
+        )
+
+    async def history(
+        self, tenant_id: str, event_id: str, delivery_id: str
+    ) -> AttemptHistory | None:
+        row = await self.jobs.find_one(
+            {"tenant_id": tenant_id, "event_id": event_id, "_id": delivery_id},
+            {"history": 1, "attempts": 1, "exhausted": 1},
+        )
+        if not row:
+            return None
+        items = []
+        for entry in row.get("history", []):
+            for field in ("started_at", "finished_at", "next_retry_at"):
+                if entry.get(field) is not None:
+                    entry[field] = entry[field].replace(tzinfo=UTC)
+            items.append(AttemptView.model_validate(entry))
+        return AttemptHistory(
+            delivery_id=delivery_id,
+            attempts=row["attempts"],
+            exhausted=row.get("exhausted", False),
+            items=items,
         )

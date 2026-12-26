@@ -62,6 +62,9 @@ jobs:
           RELAYFLOW_TEST_SQS: "1"
         run: uv run pytest -v -W error
 
+      - name: Verify the configured ElasticMQ redrive policy
+        run: uv run python -m relayflow.local_dlq
+
       - name: Stop CI services
         if: always()
         run: docker compose down

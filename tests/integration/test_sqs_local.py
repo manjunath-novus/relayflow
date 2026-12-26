@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import boto3
@@ -27,8 +27,10 @@ from relayflow.db.events import EventStore
 from relayflow.db.mongodb import MongoDB
 from relayflow.delivery import DeliveryWorker
 from relayflow.https import WebhookSender
+from relayflow.local_dlq import MAX_RECEIVES, inspect_policy
+from relayflow.local_dlq import client as local_client
 from relayflow.outbox import OutboxPublisher
-from relayflow.queue.sqs import SQSQueue
+from relayflow.queue.sqs import Message, SQSQueue
 
 pytestmark = pytest.mark.skipif(
     os.getenv("RELAYFLOW_TEST_SQS") != "1", reason="local SQS opt-in"
@@ -301,3 +303,48 @@ async def test_event_to_local_https(
                 await mongo.client.drop_database(local_queue.mongodb_database)
             finally:
                 await mongo.close()
+
+
+@pytest.mark.asyncio
+async def test_redrive_poison_reference(local_queue: Settings) -> None:
+    # Use only this test's temporary queues. Never inject into the development queue.
+    url = local_queue.sqs_queue_url
+    name = url.rsplit("/", 1)[-1]
+    queue = SQSQueue(local_queue)
+    store = MagicMock()
+    received: list[Message] = []
+    real_receive = queue.receive
+
+    def record_receive() -> Message | None:
+        message = real_receive()
+        if message:
+            received.append(message)
+        return message
+
+    with closing(local_client()) as admin, closing(queue.client):
+        with pytest.raises(RuntimeError, match="Missing redrive"):
+            inspect_policy(admin, name)
+        assert inspect_policy(admin, name, configure=True) == 0
+        dlq = admin.get_queue_url(QueueName=name + "-dlq")["QueueUrl"]
+        try:
+            poison = '{"event_id":"invalid"}'
+            admin.send_message(QueueUrl=url, MessageBody=poison)
+            with patch.object(queue, "receive", side_effect=record_receive):
+                for count in range(1, MAX_RECEIVES + 1):
+                    assert not await consume_one(queue, store)
+                    assert len(received) == count
+                    admin.change_message_visibility(
+                        QueueUrl=url,
+                        ReceiptHandle=received[-1].receipt,
+                        VisibilityTimeout=0,
+                    )
+            store.schedule.assert_not_called()
+            # A receive past the limit triggers the emulator's move.
+            assert not admin.receive_message(QueueUrl=url, WaitTimeSeconds=1).get(
+                "Messages"
+            )
+            assert inspect_policy(admin, name, configure=True) == 1
+            result = admin.receive_message(QueueUrl=dlq, WaitTimeSeconds=2)
+            assert [m["Body"] for m in result["Messages"]] == [poison]
+        finally:
+            admin.delete_queue(QueueUrl=dlq)

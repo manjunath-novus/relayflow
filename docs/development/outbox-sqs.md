@@ -48,4 +48,4 @@ which also has at-least-once delivery semantics.
 
 Messages contain only the event ID. The [consumer](sqs-consumer.md) expands
 each reference into durable jobs. The [delivery worker](webhook-delivery.md)
-handles outbound HTTPS separately. A queue redrive policy is still pending.
+handles outbound HTTPS separately. See [local redrive](dead-letters.md) for unprocessed references.

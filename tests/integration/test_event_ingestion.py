@@ -113,6 +113,37 @@ def test_subscription_snapshot() -> None:
                 assert portal.call(jobs.finish, claim, Outcome("delivered", 204))
                 result = http.get(path, headers=headers).json()["items"][0]
                 assert result["status"] == "delivered" and result["http_status"] == 204
+                attempt_path = path + "/" + claim.delivery_id + "/attempts"
+                history = http.get(attempt_path, headers=headers)
+                assert history.headers["cache-control"] == "no-store"
+                assert (
+                    claim.token not in history.text and "tenant_id" not in history.text
+                )
+                [entry] = history.json()["items"]
+                assert entry["http_status"] == 204 and entry["attempt"] == 1
+                assert entry["started_at"].endswith("Z") and entry[
+                    "finished_at"
+                ].endswith("Z")
+                assert http.get(attempt_path).status_code == 401
+                assert (
+                    http.get(
+                        attempt_path, headers={"Authorization": "Bearer " + other.token}
+                    ).status_code
+                    == 404
+                )
+                wrong_event = (
+                    again.headers["location"]
+                    + "/deliveries/"
+                    + claim.delivery_id
+                    + "/attempts"
+                )
+                assert http.get(wrong_event, headers=headers).status_code == 404
+                assert (
+                    http.get(path + "?exhausted_only=true", headers=headers).json()[
+                        "items"
+                    ]
+                    == []
+                )
             finally:
                 portal.call(mongo.client.drop_database, name)
 
