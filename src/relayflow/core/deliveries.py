@@ -42,3 +42,21 @@ class DeliveryView(BaseModel):
 class DeliveryPage(BaseModel):
     items: list[DeliveryView]
     next_cursor: str | None
+
+
+class AttemptView(BaseModel):
+    # Day 7 stored a result and finish time without a claim number or start.
+    attempt: int | None = None
+    started_at: datetime | None = None
+    finished_at: datetime
+    status: FinalState
+    http_status: int | None = None
+    reason: str | None = None
+    next_retry_at: datetime | None = None
+
+
+class AttemptHistory(BaseModel):
+    delivery_id: str
+    attempts: int
+    exhausted: bool
+    items: list[AttemptView]

@@ -13,8 +13,8 @@ complete a partial batch without resetting any existing delivery.
 
 After persistence the consumer deletes the message using the current receipt
 handle. Timeouts, unknown events and malformed references stay unacknowledged.
-Expect redelivery after a crash or failed delete. Configure a redrive policy
-before production to bound repeated processing of invalid messages. The local
+Expect redelivery after a crash or failed delete. The [local redrive policy](dead-letters.md)
+limits each unacknowledged reference to five receives. The local
 emulator currently keeps messages in memory, so a restart can lose queued work.
 
 Inspect the local services with `docker compose logs --tail 30 consumer worker`.

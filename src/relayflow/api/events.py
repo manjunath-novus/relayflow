@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pymongo.errors import PyMongoError
 
 from relayflow.api.tenants import current_principal
-from relayflow.core.deliveries import DeliveryPage
+from relayflow.core.deliveries import AttemptHistory, DeliveryPage
 from relayflow.core.events import (
     MAX_BYTES,
     EventInput,
@@ -98,13 +98,28 @@ async def deliveries(
     response: Response,
     store: Store,
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    exhausted_only: bool = False,
     cursor: Annotated[str | None, Query(max_length=128)] = None,
 ) -> DeliveryPage:
     """List delivery outcomes for an event owned by the authenticated tenant."""
     page = await DeliveryStore(store.mongo).page(
-        store.tenant_id, event_id, cursor, limit
+        store.tenant_id, event_id, cursor, limit, exhausted_only=exhausted_only
     )
     if page is None:
         raise HTTPException(404, "Event not found")
     response.headers["Cache-Control"] = "no-store"
     return page
+
+
+@router.get("/{event_id}/deliveries/{delivery_id}/attempts")
+async def delivery_attempts(
+    event_id: str, delivery_id: str, response: Response, store: Store
+) -> AttemptHistory:
+    """Return completed outcomes and the total claim count for one owned job."""
+    history = await DeliveryStore(store.mongo).history(
+        store.tenant_id, event_id, delivery_id
+    )
+    if history is None:
+        raise HTTPException(404, "Delivery not found")
+    response.headers["Cache-Control"] = "no-store"
+    return history
