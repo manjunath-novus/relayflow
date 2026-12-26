@@ -205,7 +205,10 @@ def local_tls(tmp_path: Path, sender: WebhookSender) -> ssl.SSLContext:
     os.getenv("RELAYFLOW_TEST_MONGO") != "1", reason="local MongoDB opt-in"
 )
 @pytest.mark.asyncio
-async def test_event_to_local_https(local_queue: Settings, tmp_path: Path) -> None:
+@pytest.mark.parametrize("transient", [False, True])
+async def test_event_to_local_https(
+    local_queue: Settings, tmp_path: Path, transient: bool
+) -> None:
     sender = WebhookSender()
     tls = local_tls(tmp_path, sender)
     requests: list[tuple[bytes, bytes]] = []
@@ -221,7 +224,16 @@ async def test_event_to_local_https(local_queue: Settings, tmp_path: Path) -> No
                 if line.lower().startswith(b"content-length:")
             )
             requests.append((headers, await reader.readexactly(length)))
-            writer.write(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            status = (
+                b"503 Unavailable"
+                if transient and len(requests) == 1
+                else b"204 No Content"
+            )
+            writer.write(
+                b"HTTP/1.1 "
+                + status
+                + b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
             await writer.drain()
         finally:
             writer.close()
@@ -258,10 +270,16 @@ async def test_event_to_local_https(local_queue: Settings, tmp_path: Path) -> No
                 patch("relayflow.core.destinations.resolve", return_value={"1.1.1.1"}),
                 patch("relayflow.https.open_connection", side_effect=dial),
             ):
-                assert await worker.deliver_one()
+                with patch("relayflow.core.retries.random.uniform", return_value=0.0):
+                    assert await worker.deliver_one()
+                if transient:
+                    assert await worker.deliver_one()
+                    assert requests[0] == requests[1]
                 assert await jobs.schedule(receipt.event_id)
                 assert not await worker.deliver_one()
-            [(headers, body)] = requests
+            expected = [503, 204] if transient else [204]
+            assert len(requests) == len(expected)
+            headers, body = requests[-1]
             assert headers.startswith(b"POST /hook HTTP/1.1\r\n")
             assert b"Host: hooks.example.com\r\n" in headers
             delivery_id = f"dlv_{receipt.event_id}_{endpoint.endpoint_id}"
@@ -271,8 +289,12 @@ async def test_event_to_local_https(local_queue: Settings, tmp_path: Path) -> No
                 **event.model_dump(),
             }
             row = await mongo.database.deliveries.find_one({"_id": delivery_id})
-            assert row and row["status"] == "delivered" and row["attempts"] == 1
-            assert row["history"][0]["http_status"] == 204
+            assert (
+                row
+                and row["status"] == "delivered"
+                and row["attempts"] == len(expected)
+            )
+            assert [entry["http_status"] for entry in row["history"]] == expected
         finally:
             queue.client.close()
             try:

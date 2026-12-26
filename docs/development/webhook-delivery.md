@@ -65,8 +65,43 @@ job can be reclaimed. The previous token cannot overwrite the new result.
 Attempts count claims, including interrupted and skipped work. History stores
 completed outcomes only. An accepted POST followed by a crash before the
 result write can produce another POST. Receivers should persist the delivery
-ID atomically with their business change. Failed jobs are terminal in this
-version. Scheduled HTTP retries, dead-letter handling and replay remain future work.
+ID atomically with their business change. The worker schedules transient
+failures in MongoDB. The retry budget applies to claims, so an interrupted
+last claim can exhaust the budget without a confirmed receiver response.
+A terminal failure stays closed until a future explicit replay.
+
+## Retry policy
+
+Retry temporary DNS and transport failures, timeouts and HTTP 408, 429, 500,
+502, 503 and 504. Stop on other responses, certificate verification failure
+or any skipped destination. Retry-After is not yet interpreted. A receiver
+may have processed a POST before a timeout, so every retry keeps the same ID.
+
+Set these environment variables consistently on all delivery workers.
+Compose reads overrides from the shell or .env when creating the container.
+
+| Setting | Default | Range |
+| --- | --- | --- |
+| RELAYFLOW_DELIVERY_RETRY__MAX_ATTEMPTS | 5 | 1 to 10, including initial claim |
+| RELAYFLOW_DELIVERY_RETRY__BASE_SECONDS | 5 | 1 to 3600 |
+| RELAYFLOW_DELIVERY_RETRY__CAP_SECONDS | 60 | Base to 3600 |
+
+After failure number n, draw a delay uniformly between zero and
+`min(cap, base * 2 ** (n - 1))` seconds. With defaults the four retry windows
+end at 5, 10, 20 and 40 seconds. These are scheduling bounds. Polling and
+backlog can delay actual execution. The worker releases the lease and records
+the attempt and due time in one conditional write. No worker sleeps per job.
+
+The deliveries_due index orders claims. A second partial index,
+delivery_attempt_budget, supports closing due jobs at the claim limit. Both
+exclude terminal records and add write overhead. When a final lease expires,
+the next poll closes one over-budget record with reason attempt_limit.
+Lowering the budget also affects existing work. Previously failed jobs stay
+closed. Upgrade all delivery processes together, as old workers ignore retries.
+
+Run the opt-in suite above. The local TLS test checks a 503 followed by a
+204 and compares both requests. MongoDB checks advance due times explicitly
+to exercise races without waiting for the wall clock.
 
 ## Tracking
 
@@ -77,6 +112,8 @@ and cursor to continue in delivery ID order. A foreign or missing event returns
 Compare with matched_count on the event receipt. Pages can change as jobs arrive.
 
 Each item exposes delivery_id, endpoint_id, status, attempts, http_status,
-reason and finished_at. No payload, endpoint URL or lease token is exposed.
+reason, finished_at, next_retry_at and exhausted. A retrying job shows the
+last result and its next due time. Exhausted identifies a failed job that
+used its retry budget. No payload, endpoint URL or lease token is exposed.
 The tenant_event_deliveries index supports paging. The partial deliveries_due
 index omits completed jobs by indexing only records with available_at.

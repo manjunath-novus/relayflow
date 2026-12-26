@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import ssl
 
 import h11
 from pydantic import ValidationError
@@ -40,6 +41,8 @@ class DeliveryWorker:
             return Outcome("failed", reason="dns")
         except TimeoutError:
             return Outcome("failed", reason="timeout")
+        except ssl.SSLCertVerificationError:
+            return Outcome("failed", reason="certificate")
         except (OSError, h11.ProtocolError):
             return Outcome("failed", reason="transport")
         if 200 <= code < 300:
@@ -71,7 +74,7 @@ async def main() -> None:
     settings = get_settings()
     mongo = MongoDB(settings)
     try:
-        store = DeliveryStore(mongo)
+        store = DeliveryStore(mongo, settings.delivery_retry)
         await store.ensure_indexes()
         worker = DeliveryWorker(
             store, WebhookSender(), settings.delivery_timeout_seconds

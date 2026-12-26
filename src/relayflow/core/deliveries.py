@@ -16,6 +16,8 @@ class Claim:
     event_id: str
     endpoint_id: str
     token: str
+    attempt: int
+    started_at: datetime
 
 
 @dataclass(frozen=True)
@@ -28,8 +30,10 @@ class Outcome:
 class DeliveryView(BaseModel):
     delivery_id: str
     endpoint_id: str
-    status: Literal["pending", "sending", "delivered", "failed", "skipped"]
+    status: Literal["pending", "sending", "retrying", "delivered", "failed", "skipped"]
     attempts: int
+    next_retry_at: datetime | None = None
+    exhausted: bool = False
     http_status: int | None = None
     reason: str | None = None
     finished_at: datetime | None = None
