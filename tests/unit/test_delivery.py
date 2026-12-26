@@ -1,4 +1,6 @@
 import asyncio
+import ssl
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -10,7 +12,7 @@ from relayflow.core.endpoints import EndpointConfig
 from relayflow.delivery import DeliveryWorker
 from relayflow.https import WebhookSender
 
-JOB = Claim("dlv_a", "alpha", "evt_a", "ep_a", "lease")
+JOB = Claim("dlv_a", "alpha", "evt_a", "ep_a", "lease", 1, datetime.now(UTC))
 TARGET = EndpointConfig(
     url=HttpUrl("https://example.com/pay"), event_types=["order.paid"]
 )
@@ -26,6 +28,7 @@ TARGET = EndpointConfig(
         (500, Outcome("failed", 500, "http")),
         (UnsafeDestination(), Outcome("skipped", reason="unsafe_destination")),
         (ResolutionUnavailable(), Outcome("failed", reason="dns")),
+        (ssl.SSLCertVerificationError(), Outcome("failed", reason="certificate")),
         (OSError("secret"), Outcome("failed", reason="transport")),
     ],
 )

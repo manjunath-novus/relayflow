@@ -6,6 +6,8 @@ from typing import Literal
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from relayflow.core.retries import RetryPolicy
+
 
 class Settings(BaseSettings):
     """Validated application settings loaded from the environment."""
@@ -14,6 +16,7 @@ class Settings(BaseSettings):
         env_file=".env",
         env_file_encoding="utf-8",
         env_prefix="RELAYFLOW_",
+        env_nested_delimiter="__",
         case_sensitive=False,
         extra="forbid",
     )
@@ -55,6 +58,7 @@ class Settings(BaseSettings):
         le=30000,
     )
 
+    delivery_retry: RetryPolicy = RetryPolicy()
     delivery_concurrency: int = Field(default=4, ge=1, le=32)
     delivery_timeout_seconds: float = Field(default=5, ge=0.1, le=10)
 

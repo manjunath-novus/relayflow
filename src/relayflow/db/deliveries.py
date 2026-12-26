@@ -11,11 +11,13 @@ from pymongo.write_concern import WriteConcern
 
 from relayflow.core.deliveries import Claim, DeliveryPage, DeliveryView, Outcome
 from relayflow.core.endpoints import EndpointConfig
+from relayflow.core.retries import RetryPolicy, retryable
 from relayflow.db.mongodb import MongoDB
 
 
 class DeliveryStore:
-    def __init__(self, mongo: MongoDB) -> None:
+    def __init__(self, mongo: MongoDB, policy: RetryPolicy | None = None) -> None:
+        self.policy = policy or RetryPolicy()
         self.db = mongo.database
         self.jobs = self.db.deliveries.with_options(
             write_concern=WriteConcern(w="majority")
@@ -31,6 +33,11 @@ class DeliveryStore:
                 IndexModel(
                     [("available_at", 1), ("_id", 1)],
                     name="deliveries_due",
+                    partialFilterExpression={"available_at": {"$exists": True}},
+                ),
+                IndexModel(
+                    [("attempts", 1), ("available_at", 1)],
+                    name="delivery_attempt_budget",
                     partialFilterExpression={"available_at": {"$exists": True}},
                 ),
             ]
@@ -71,8 +78,26 @@ class DeliveryStore:
     async def claim(self) -> Claim | None:
         now = datetime.now(UTC)
         token = uuid4().hex
+        due = {
+            "available_at": {"$lte": now},
+            "status": {"$in": ["pending", "sending", "retrying"]},
+        }
+        # An expired last lease (or a lowered budget) must never cause another POST.
+        await self.jobs.update_one(
+            {**due, "attempts": {"$gte": self.policy.max_attempts}},
+            {
+                "$set": {
+                    "status": "failed",
+                    "reason": "attempt_limit",
+                    "exhausted": True,
+                    "http_status": None,
+                    "finished_at": now,
+                },
+                "$unset": {"lease_token": "", "available_at": ""},
+            },
+        )
         row = await self.jobs.find_one_and_update(
-            {"available_at": {"$lte": now}, "status": {"$in": ["pending", "sending"]}},
+            {**due, "attempts": {"$lt": self.policy.max_attempts}},
             {
                 "$inc": {"attempts": 1},
                 "$set": {
@@ -88,7 +113,13 @@ class DeliveryStore:
         if row is None:
             return None
         return Claim(
-            row["_id"], row["tenant_id"], row["event_id"], row["endpoint_id"], token
+            row["_id"],
+            row["tenant_id"],
+            row["event_id"],
+            row["endpoint_id"],
+            token,
+            row["attempts"],
+            row["started_at"],
         )
 
     async def load(self, job: Claim) -> tuple[EndpointConfig, bytes] | None:
@@ -125,7 +156,18 @@ class DeliveryStore:
         ).encode("utf-8")
 
     async def finish(self, job: Claim, outcome: Outcome) -> bool:
-        fields = {**asdict(outcome), "finished_at": datetime.now(UTC)}
+        now = datetime.now(UTC)
+        fields: dict[str, Any] = {**asdict(outcome), "finished_at": now}
+        entry = {**fields, "attempt": job.attempt, "started_at": job.started_at}
+        unset = {"lease_token": ""}
+        transient = retryable(outcome)
+        if transient and job.attempt < self.policy.max_attempts:
+            due = now + timedelta(seconds=self.policy.delay(job.attempt))
+            fields.update(status="retrying", available_at=due, finished_at=None)
+            entry["next_retry_at"] = due
+        else:
+            fields["exhausted"] = transient
+            unset["available_at"] = ""
         result = await self.jobs.update_one(
             {
                 "_id": job.delivery_id,
@@ -135,8 +177,8 @@ class DeliveryStore:
             },
             {
                 "$set": fields,
-                "$unset": {"available_at": "", "lease_token": ""},
-                "$push": {"history": fields},
+                "$unset": unset,
+                "$push": {"history": entry},
             },
         )
         return result.matched_count == 1
@@ -159,6 +201,8 @@ class DeliveryStore:
         )
         views = []
         for row in rows[:limit]:
+            if row["status"] == "retrying":
+                row["next_retry_at"] = row["available_at"].replace(tzinfo=UTC)
             if row.get("finished_at"):
                 row["finished_at"] = row["finished_at"].replace(tzinfo=UTC)
             views.append(
