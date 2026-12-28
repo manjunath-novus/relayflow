@@ -31,6 +31,7 @@ def account() -> Iterator[Case]:
     with patch("relayflow.main.MongoDB") as factory, TestClient(app) as client:
         factory.return_value.close = AsyncMock()
         factory.return_value.ensure_event_index = AsyncMock()
+        factory.return_value.ensure_rate_limit_index = AsyncMock()
         session = MagicMock()
         session.__aenter__ = AsyncMock(return_value=session)
         session.__aexit__ = AsyncMock(return_value=False)
@@ -41,6 +42,9 @@ def account() -> Iterator[Case]:
         session.with_transaction = AsyncMock(side_effect=run_transaction)
         factory.return_value.client.start_session.return_value = session
         db = factory.return_value.database
+        db.rate_limits.with_options.return_value.find_one_and_update = AsyncMock(
+            return_value={"count": 1}
+        )
         db.events.insert_one = AsyncMock()
         db.outbox.insert_one = AsyncMock()
         db.events.find_one = AsyncMock(return_value=None)
@@ -242,3 +246,28 @@ def test_duplicate_insert(account: Case, case: str) -> None:
             "status": "accepted",
         }
     assert "internal duplicate" not in res.text
+
+
+def test_write_quota_blocks_publish_and_replay(account: Case) -> None:
+    http, db = account
+    counter = db.rate_limits.with_options.return_value
+    counter.find_one_and_update.return_value = {"count": 100_001}
+    for path in (URL, URL + "/evt_a/deliveries/dlv_a/replay"):
+        response = http.post(path, json=BODY, headers={"X-Tenant-ID": "beta"})
+        assert response.status_code == 429
+        assert 1 <= int(response.headers["Retry-After"]) <= 60
+        assert response.headers["Cache-Control"] == "no-store"
+    db.events.insert_one.assert_not_awaited()
+    db.events.find_one.assert_not_awaited()
+    key = counter.find_one_and_update.await_args.args[0]["_id"]
+    assert key.startswith("alpha:")
+
+
+def test_quota_storage_failure_is_closed(account: Case) -> None:
+    http, db = account
+    counter = db.rate_limits.with_options.return_value
+    counter.find_one_and_update.side_effect = ConnectionFailure("private detail")
+    response = http.post(URL, json=BODY)
+    assert response.status_code == 503
+    assert "private detail" not in response.text
+    db.events.insert_one.assert_not_awaited()
