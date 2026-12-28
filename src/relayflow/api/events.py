@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, R
 from pymongo.errors import PyMongoError
 
 from relayflow.api.tenants import current_principal
-from relayflow.core.deliveries import AttemptHistory, DeliveryPage
+from relayflow.core.deliveries import AttemptHistory, DeliveryPage, ReplayReceipt
 from relayflow.core.events import (
     MAX_BYTES,
     EventInput,
@@ -16,7 +16,7 @@ from relayflow.core.events import (
     decode_event,
 )
 from relayflow.db.credentials import Principal
-from relayflow.db.deliveries import DeliveryStore
+from relayflow.db.deliveries import DeliveryNotReplayable, DeliveryStore
 from relayflow.db.events import EventStore, FanoutLimit, IdempotencyConflict
 
 router = APIRouter(prefix="/v1/events", tags=["Events"])
@@ -123,3 +123,20 @@ async def delivery_attempts(
         raise HTTPException(404, "Delivery not found")
     response.headers["Cache-Control"] = "no-store"
     return history
+
+
+@router.post("/{event_id}/deliveries/{delivery_id}/replay", status_code=202)
+async def replay_delivery(
+    event_id: str, delivery_id: str, response: Response, store: Store
+) -> ReplayReceipt:
+    """Queue a fresh attempt cycle for one failed delivery owned by this tenant."""
+    try:
+        replay_count = await DeliveryStore(store.mongo).replay(
+            store.tenant_id, event_id, delivery_id
+        )
+    except DeliveryNotReplayable:
+        raise HTTPException(409, "Only failed deliveries can be replayed") from None
+    if replay_count is None:
+        raise HTTPException(404, "Delivery not found")
+    response.headers["Cache-Control"] = "no-store"
+    return ReplayReceipt(delivery_id=delivery_id, replay_count=replay_count)

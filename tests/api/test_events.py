@@ -11,6 +11,7 @@ from pymongo.errors import ConnectionFailure, DuplicateKeyError
 from relayflow.api.tenants import current_principal
 from relayflow.core.events import MAX_BYTES, MAX_MATCHES, EventInput, fingerprint
 from relayflow.db.credentials import Principal
+from relayflow.db.deliveries import DeliveryNotReplayable
 from relayflow.db.tenants import Identity
 from relayflow.main import create_app
 
@@ -66,6 +67,40 @@ def test_delivery_access(account: Case) -> None:
     db.events.find_one.side_effect = ConnectionFailure("private detail")
     response = http.get(path)
     assert response.status_code == 503 and "private detail" not in response.text
+
+
+def test_replay_delivery_contract(account: Case) -> None:
+    http, _ = account
+    path = URL + "/evt_owned/deliveries/dlv_owned/replay"
+    with patch(
+        "relayflow.api.events.DeliveryStore.replay",
+        new=AsyncMock(return_value=2),
+    ) as replay:
+        response = http.post(path)
+    assert response.status_code == 202
+    assert response.headers["cache-control"] == "no-store"
+    assert response.json() == {
+        "delivery_id": "dlv_owned",
+        "status": "pending",
+        "replay_count": 2,
+    }
+    replay.assert_awaited_once_with("alpha", "evt_owned", "dlv_owned")
+
+
+def test_replay_errors_do_not_leak_tenant_data(account: Case) -> None:
+    http, _ = account
+    path = URL + "/evt_owned/deliveries/dlv_owned/replay"
+    with patch(
+        "relayflow.api.events.DeliveryStore.replay",
+        new=AsyncMock(side_effect=DeliveryNotReplayable),
+    ):
+        conflict = http.post(path)
+    assert conflict.status_code == 409
+    with patch(
+        "relayflow.api.events.DeliveryStore.replay", new=AsyncMock(return_value=None)
+    ):
+        missing = http.post(path)
+    assert missing.status_code == 404
 
 
 @pytest.mark.parametrize(

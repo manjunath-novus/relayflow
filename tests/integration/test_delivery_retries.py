@@ -14,7 +14,7 @@ from pydantic import SecretStr
 from relayflow.core.config import Settings
 from relayflow.core.deliveries import Outcome
 from relayflow.core.retries import RetryPolicy
-from relayflow.db.deliveries import DeliveryStore
+from relayflow.db.deliveries import DeliveryNotReplayable, DeliveryStore
 from relayflow.db.mongodb import MongoDB
 
 pytestmark = [
@@ -108,3 +108,33 @@ async def test_permanent_failure_stops_immediately(jobs: DeliveryStore) -> None:
     row = await jobs.jobs.find_one({})
     assert row and row["status"] == "failed" and not row["exhausted"]
     assert row["attempts"] == 1 and "available_at" not in row
+
+
+async def test_failed_delivery_replay_is_atomic_and_keeps_history(
+    jobs: DeliveryStore, database: MongoDB
+) -> None:
+    first = await jobs.claim()
+    assert first and await jobs.finish(first, Outcome("failed", 410, "http"))
+
+    results = await asyncio.gather(
+        jobs.replay("alpha", "evt_a", first.delivery_id),
+        jobs.replay("alpha", "evt_a", first.delivery_id),
+        return_exceptions=True,
+    )
+    assert sum(isinstance(result, int) for result in results) == 1
+    assert sum(isinstance(result, DeliveryNotReplayable) for result in results) == 1
+    assert await jobs.replay("other", "evt_a", first.delivery_id) is None
+
+    replayed = await jobs.page("alpha", "evt_a", None, 10)
+    assert replayed and replayed.items[0].status == "pending"
+    assert replayed.items[0].attempts == 0 and replayed.items[0].replay_count == 1
+    second = await jobs.claim()
+    assert second and second.attempt == 1 and second.replay_count == 1
+    assert await jobs.finish(second, Outcome("delivered", 204))
+
+    history = await jobs.history("alpha", "evt_a", first.delivery_id)
+    assert history and len(history.items) == 2
+    assert [entry.replay_count for entry in history.items] == [0, 1]
+    assert [entry.attempt for entry in history.items] == [1, 1]
+    with pytest.raises(DeliveryNotReplayable):
+        await jobs.replay("alpha", "evt_a", first.delivery_id)
