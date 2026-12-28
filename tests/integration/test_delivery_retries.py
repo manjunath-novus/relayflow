@@ -1,6 +1,8 @@
 """Retry schedule and lease fencing on an isolated replica-set database."""
 
 import asyncio
+import json
+import logging
 import os
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -138,3 +140,51 @@ async def test_failed_delivery_replay_is_atomic_and_keeps_history(
     assert [entry.attempt for entry in history.items] == [1, 1]
     with pytest.raises(DeliveryNotReplayable):
         await jobs.replay("alpha", "evt_a", first.delivery_id)
+
+
+async def test_attempt_metrics_follow_durable_state(
+    jobs: DeliveryStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="relayflow.metrics")
+    first = await jobs.claim()
+    assert first and await jobs.finish(first, TRANSIENT)
+    assert not await jobs.finish(first, Outcome("delivered", 200))
+    await jobs.jobs.update_one({}, {"$set": {"available_at": PAST}})
+    second = await jobs.claim()
+    assert second and await jobs.finish(second, Outcome("delivered", 204))
+    observed = [
+        json.loads(record.message)
+        for record in caplog.records
+        if record.name == "relayflow.metrics"
+    ]
+    assert len(observed) == 2
+    retry, success = observed
+    assert retry["DeliveryAttemptCount"] == 1
+    assert retry["DeliveryRetryScheduledCount"] == 1
+    assert retry["DeliveryFailedAttemptCount"] == 1
+    assert retry["DeliveryTerminalFailureCount"] == 0
+    assert success["DeliverySucceededCount"] == 1
+    assert success["DeliveryRetryScheduledCount"] == 0
+    assert all(entry["DeliveryAttemptLatencyMs"] >= 0 for entry in observed)
+    assert all(
+        "lease_token" not in entry and "tenant_id" not in entry for entry in observed
+    )
+
+
+async def test_exhausted_lease_metrics_once(
+    jobs: DeliveryStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger="relayflow.metrics")
+    for _ in range(2):
+        assert await jobs.claim()
+        await jobs.jobs.update_one({}, {"$set": {"available_at": PAST}})
+    assert not await jobs.claim()
+    assert not await jobs.claim()
+    [record] = [
+        json.loads(record.message)
+        for record in caplog.records
+        if record.name == "relayflow.metrics"
+    ]
+    assert record["DeliveryAttemptLimitCount"] == 1
+    assert record["DeliveryTerminalFailureCount"] == 1
+    assert "DeliveryAttemptCount" not in record
