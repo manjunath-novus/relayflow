@@ -366,3 +366,18 @@ async def test_redrive_poison_reference(local_queue: Settings) -> None:
             assert [m["Body"] for m in result["Messages"]] == [poison]
         finally:
             admin.delete_queue(QueueUrl=dlq)
+
+
+def test_local_monitor_reads_queue_attributes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "test")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "test")
+    from contextlib import closing
+
+    from relayflow.local_dlq import SOURCE, client
+    from relayflow.monitor import queue_depth
+
+    with closing(client()) as sqs:
+        for name in (SOURCE, SOURCE + "-dlq"):
+            depth = queue_depth(sqs, name)
+            assert set(depth) == {"visible", "in_flight", "delayed"}
+            assert all(value >= 0 for value in depth.values())

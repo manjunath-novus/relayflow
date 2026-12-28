@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pymongo.errors import PyMongoError
 
 from relayflow.core.config import get_settings
+from relayflow.core.telemetry import configure, emit
 from relayflow.db.deliveries import DeliveryStore
 from relayflow.db.mongodb import MongoDB
 from relayflow.queue.sqs import Message, SQSQueue
@@ -33,20 +34,26 @@ async def consume_one(inbox: Inbox, store: DeliveryStore) -> bool:
     try:
         reference = Reference.model_validate_json(message.body)
     except ValidationError:
-        log.warning("Invalid queue reference")
+        emit(
+            "consumer",
+            "invalid_reference",
+            {"QueueInvalidReferenceCount": (1, "Count")},
+        )
         return False
     # Only short database work runs inside the 30-second visibility window.
     async with asyncio.timeout(15):
         found = await store.schedule(reference.event_id)
     if not found:
-        log.warning("Queue reference has no matching event")
+        emit("consumer", "missing_event", {"QueueMissingEventCount": (1, "Count")})
         return False
     await asyncio.to_thread(inbox.delete, message.receipt)
+    emit("consumer", "queue_acknowledged", {"QueueAcknowledgedCount": (1, "Count")})
     return True
 
 
 async def main() -> None:
     settings = get_settings()
+    configure(settings.environment)
     queue = SQSQueue(settings)
     mongo = MongoDB(settings)
     try:

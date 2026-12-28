@@ -12,6 +12,7 @@ from relayflow.core.config import get_settings
 from relayflow.core.deliveries import Claim, Outcome
 from relayflow.core.destinations import ResolutionUnavailable, UnsafeDestination
 from relayflow.core.signatures import SigningKeys, SigningKeyUnavailable
+from relayflow.core.telemetry import configure, emit
 from relayflow.db.deliveries import DeliveryStore
 from relayflow.db.mongodb import MongoDB
 from relayflow.https import WebhookSender
@@ -62,7 +63,12 @@ class DeliveryWorker:
         async with asyncio.timeout(20):
             outcome = await self.attempt(job)
             if not await self.store.finish(job, outcome):
-                log.warning("Lease changed before completion for %s", job.delivery_id)
+                emit(
+                    "delivery",
+                    "stale_lease",
+                    {"DeliveryStaleLeaseCount": (1, "Count")},
+                    delivery_id=job.delivery_id,
+                )
         return True
 
     async def run(self) -> None:
@@ -77,6 +83,7 @@ class DeliveryWorker:
 
 async def main() -> None:
     settings = get_settings()
+    configure(settings.environment)
     mongo = MongoDB(settings)
     try:
         store = DeliveryStore(

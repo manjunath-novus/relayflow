@@ -10,6 +10,7 @@ from uuid import uuid4
 from pymongo import ReturnDocument
 
 from relayflow.core.config import Settings
+from relayflow.core.telemetry import configure, emit
 from relayflow.db.mongodb import MongoDB
 
 logger = logging.getLogger(__name__)
@@ -57,7 +58,7 @@ class OutboxPublisher:
         except Exception as error:
             attempts = int(row["attempts"])
             delay = min(2 ** min(attempts, 8), 300) * random.uniform(0.8, 1.2)
-            await self.collection.update_one(
+            result = await self.collection.update_one(
                 {"_id": row["_id"], "lease_token": token},
                 {
                     "$set": {
@@ -68,19 +69,26 @@ class OutboxPublisher:
                     "$unset": {"lease_token": "", "lease_until": ""},
                 },
             )
-            logger.warning(
-                "Outbox send failed",
-                extra={"event_id": event_id, "error_type": type(error).__name__},
-            )
+            if result.matched_count == 1:
+                emit(
+                    "outbox",
+                    "send_failed",
+                    {"OutboxSendFailureCount": (1, "Count")},
+                    error_type=type(error).__name__,
+                )
+            else:
+                logger.warning("Outbox send failed after lease changed")
             return True
 
-        await self.collection.update_one(
+        result = await self.collection.update_one(
             {"_id": row["_id"], "lease_token": token},
             {
                 "$set": {"status": "published", "published_at": datetime.now(UTC)},
                 "$unset": {"lease_token": "", "lease_until": "", "last_error": ""},
             },
         )
+        if result.matched_count == 1:
+            emit("outbox", "published", {"OutboxPublishedCount": (1, "Count")})
         return True
 
     async def run(self, settings: Settings) -> None:
@@ -94,6 +102,7 @@ async def main() -> None:
     from relayflow.queue.sqs import SQSQueue
 
     settings = get_settings()
+    configure(settings.environment)
     mongo = MongoDB(settings)
     publisher = OutboxPublisher(mongo, SQSQueue(settings), settings)
     try:

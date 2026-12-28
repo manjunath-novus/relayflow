@@ -20,6 +20,7 @@ from relayflow.core.deliveries import (
 from relayflow.core.endpoints import EndpointConfig
 from relayflow.core.retries import RetryPolicy, retryable
 from relayflow.core.signatures import SigningKeys
+from relayflow.core.telemetry import emit
 from relayflow.db.mongodb import MongoDB
 
 
@@ -98,7 +99,7 @@ class DeliveryStore:
             "status": {"$in": ["pending", "sending", "retrying"]},
         }
         # An expired last lease (or a lowered budget) must never cause another POST.
-        await self.jobs.update_one(
+        exhausted = await self.jobs.update_one(
             {**due, "attempts": {"$gte": self.policy.max_attempts}},
             {
                 "$set": {
@@ -111,6 +112,15 @@ class DeliveryStore:
                 "$unset": {"lease_token": "", "available_at": ""},
             },
         )
+        if exhausted.matched_count == 1:
+            emit(
+                "delivery",
+                "attempt_limit",
+                {
+                    "DeliveryTerminalFailureCount": (1, "Count"),
+                    "DeliveryAttemptLimitCount": (1, "Count"),
+                },
+            )
         row = await self.jobs.find_one_and_update(
             {**due, "attempts": {"$lt": self.policy.max_attempts}},
             {
@@ -206,7 +216,40 @@ class DeliveryStore:
                 "$push": {"history": entry},
             },
         )
-        return result.matched_count == 1
+        if result.matched_count != 1:
+            return False
+        elapsed_ms = max(
+            0.0, (now - job.started_at.replace(tzinfo=UTC)).total_seconds() * 1000
+        )
+        emit(
+            "delivery",
+            "attempt_finished",
+            {
+                "DeliveryAttemptCount": (1, "Count"),
+                "DeliverySucceededCount": (int(outcome.status == "delivered"), "Count"),
+                "DeliveryFailedAttemptCount": (
+                    int(outcome.status == "failed"),
+                    "Count",
+                ),
+                "DeliverySkippedCount": (int(outcome.status == "skipped"), "Count"),
+                "DeliveryRetryScheduledCount": (
+                    int(fields["status"] == "retrying"),
+                    "Count",
+                ),
+                "DeliveryTerminalFailureCount": (
+                    int(fields["status"] == "failed"),
+                    "Count",
+                ),
+                "DeliveryAttemptLatencyMs": (elapsed_ms, "Milliseconds"),
+            },
+            delivery_id=job.delivery_id,
+            attempt=job.attempt,
+            replay_count=job.replay_count,
+            status=fields["status"],
+            http_status=outcome.http_status,
+            reason=outcome.reason,
+        )
+        return True
 
     async def replay(
         self, tenant_id: str, event_id: str, delivery_id: str
