@@ -78,6 +78,7 @@ class DeliveryStore:
                             "endpoint_id": endpoint_id,
                             "status": "pending",
                             "attempts": 0,
+                            "replay_count": 0,
                             "created_at": now,
                             "available_at": now,
                         }
@@ -134,6 +135,7 @@ class DeliveryStore:
             token,
             row["attempts"],
             row["started_at"],
+            row.get("replay_count", 0),
         )
 
     async def load(self, job: Claim) -> tuple[EndpointConfig, bytes, bytes] | None:
@@ -176,7 +178,12 @@ class DeliveryStore:
     async def finish(self, job: Claim, outcome: Outcome) -> bool:
         now = datetime.now(UTC)
         fields: dict[str, Any] = {**asdict(outcome), "finished_at": now}
-        entry = {**fields, "attempt": job.attempt, "started_at": job.started_at}
+        entry = {
+            **fields,
+            "attempt": job.attempt,
+            "replay_count": job.replay_count,
+            "started_at": job.started_at,
+        }
         unset = {"lease_token": ""}
         transient = retryable(outcome)
         if transient and job.attempt < self.policy.max_attempts:
@@ -200,6 +207,50 @@ class DeliveryStore:
             },
         )
         return result.matched_count == 1
+
+    async def replay(
+        self, tenant_id: str, event_id: str, delivery_id: str
+    ) -> int | None:
+        """Reset one failed owned delivery; return its new replay count.
+
+        The status predicate makes concurrent replay requests atomic: exactly one
+        request can move a failed delivery back to pending.
+        """
+        if not await self.db.events.find_one(
+            {"_id": event_id, "tenant_id": tenant_id}, {"_id": 1}
+        ):
+            return None
+        scope = {
+            "_id": delivery_id,
+            "tenant_id": tenant_id,
+            "event_id": event_id,
+        }
+        updated = await self.jobs.find_one_and_update(
+            {**scope, "status": "failed"},
+            {
+                "$set": {
+                    "status": "pending",
+                    "attempts": 0,
+                    "available_at": datetime.now(UTC),
+                },
+                "$inc": {"replay_count": 1},
+                "$unset": {
+                    "reason": "",
+                    "http_status": "",
+                    "finished_at": "",
+                    "exhausted": "",
+                    "lease_token": "",
+                },
+            },
+            return_document=ReturnDocument.AFTER,
+            projection={"replay_count": 1},
+        )
+        if updated is not None:
+            return int(updated["replay_count"])
+        existing = await self.jobs.find_one(scope, {"_id": 1})
+        if existing is None:
+            return None
+        raise DeliveryNotReplayable
 
     async def page(
         self,
@@ -260,3 +311,7 @@ class DeliveryStore:
             exhausted=row.get("exhausted", False),
             items=items,
         )
+
+
+class DeliveryNotReplayable(Exception):
+    """The owned delivery exists but is not currently in the failed state."""

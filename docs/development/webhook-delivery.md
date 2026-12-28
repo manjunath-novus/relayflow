@@ -70,7 +70,9 @@ result write can produce another POST. Receivers should persist the delivery
 ID atomically with their business change. The worker schedules transient
 failures in MongoDB. The retry budget applies to claims, so an interrupted
 last claim can exhaust the budget without a confirmed receiver response.
-A terminal failure stays closed until a future explicit replay.
+A terminal failure stays closed until an explicit replay. See
+[manual-replay.md](manual-replay.md) for the tenant-scoped API and receiver
+deduplication considerations.
 
 ## Retry policy
 
@@ -114,7 +116,7 @@ and cursor to continue in delivery ID order. A foreign or missing event returns
 Compare with matched_count on the event receipt. Pages can change as jobs arrive.
 
 Each item exposes delivery_id, endpoint_id, status, attempts, http_status,
-reason, finished_at, next_retry_at and exhausted. A retrying job shows the
+replay_count, reason, finished_at, next_retry_at and exhausted. A retrying job shows the
 last result and its next due time. Exhausted identifies a failed job that
 used its retry budget. No payload, endpoint URL or lease token is exposed.
 Use exhausted_only=true to filter exhausted jobs. See [attempt history](dead-letters.md)

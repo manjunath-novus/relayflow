@@ -18,6 +18,7 @@ class Claim:
     token: str
     attempt: int
     started_at: datetime
+    replay_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ class DeliveryView(BaseModel):
     endpoint_id: str
     status: Literal["pending", "sending", "retrying", "delivered", "failed", "skipped"]
     attempts: int
+    replay_count: int = 0
     next_retry_at: datetime | None = None
     exhausted: bool = False
     http_status: int | None = None
@@ -47,6 +49,7 @@ class DeliveryPage(BaseModel):
 class AttemptView(BaseModel):
     # Day 7 stored a result and finish time without a claim number or start.
     attempt: int | None = None
+    replay_count: int = 0
     started_at: datetime | None = None
     finished_at: datetime
     status: FinalState
@@ -60,3 +63,9 @@ class AttemptHistory(BaseModel):
     attempts: int
     exhausted: bool
     items: list[AttemptView]
+
+
+class ReplayReceipt(BaseModel):
+    delivery_id: str
+    status: Literal["pending"] = "pending"
+    replay_count: int
