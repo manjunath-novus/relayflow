@@ -7,12 +7,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pymongo.errors import PyMongoError
 
 from relayflow.api.tenants import current_principal
+from relayflow.core.config import Settings
 from relayflow.core.destinations import (
     ResolutionUnavailable,
     UnsafeDestination,
     check_destination,
 )
-from relayflow.core.endpoints import Endpoint, EndpointConfig, EndpointPage, EventName
+from relayflow.core.endpoints import (
+    Endpoint,
+    EndpointConfig,
+    EndpointCreated,
+    EndpointPage,
+    EventName,
+    SigningSecret,
+)
+from relayflow.core.signatures import SigningKeys, SigningKeyUnavailable
 from relayflow.db.credentials import Principal
 from relayflow.db.endpoints import EndpointStore
 
@@ -23,7 +32,13 @@ async def scoped_store(
     request: Request, actor: Annotated[Principal, Depends(current_principal)]
 ) -> AsyncIterator[EndpointStore]:
     try:
-        yield EndpointStore(request.app.state.mongodb, actor.identity.tenant_id)
+        settings: Settings = request.app.state.settings
+        keys = (
+            SigningKeys(settings.webhook_master_key)
+            if settings.webhook_master_key is not None
+            else None
+        )
+        yield EndpointStore(request.app.state.mongodb, actor.identity.tenant_id, keys)
     except PyMongoError:
         raise HTTPException(503, "Endpoint storage unavailable") from None
 
@@ -57,8 +72,29 @@ async def list_endpoints(
 
 
 @router.post("", status_code=201)
-async def register_endpoint(store: Store, config: CheckedConfig) -> Endpoint:
-    return await store.create(config)
+async def register_endpoint(
+    store: Store, config: CheckedConfig, response: Response
+) -> EndpointCreated:
+    try:
+        created = await store.create(config)
+    except SigningKeyUnavailable:
+        raise HTTPException(503, "Webhook signing is not configured") from None
+    response.headers["Cache-Control"] = "no-store"
+    return created
+
+
+@router.post("/{endpoint_id}/rotate-secret")
+async def rotate_secret(
+    endpoint_id: str, store: Store, response: Response
+) -> SigningSecret:
+    try:
+        secret = await store.rotate_secret(endpoint_id)
+    except SigningKeyUnavailable:
+        raise HTTPException(503, "Webhook signing is not configured") from None
+    if secret is None:
+        raise HTTPException(404, "Active endpoint not found")
+    response.headers["Cache-Control"] = "no-store"
+    return secret
 
 
 @router.get("/{endpoint_id}")

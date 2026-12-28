@@ -18,6 +18,7 @@ from that credential. Do not include credentials in the URL.
 | --- | --- |
 | GET /v1/endpoints | Lists active destinations by default. |
 | POST /v1/endpoints | Creates an active endpoint and returns 201. |
+| POST /v1/endpoints/{endpoint_id}/rotate-secret | Rotates an active endpoint secret and returns it once. |
 | GET /v1/endpoints/{endpoint_id} | Reads an owned endpoint, including inactive ones. |
 | PUT /v1/endpoints/{endpoint_id} | Replaces both fields on an active endpoint. |
 | DELETE /v1/endpoints/{endpoint_id} | Deactivates an owned endpoint. Repeated calls return 204. |
@@ -30,6 +31,12 @@ The endpoints collection uses a generated string _id. Every lookup and change
 also filters by tenant_id. The default unique _id index supports those point
 lookups. The active predicate on PUT prevents a concurrent edit after deletion.
 Concurrent edits to an active endpoint use last-write-wins semantics.
+
+Creating an endpoint requires `RELAYFLOW_WEBHOOK_MASTER_KEY`. The create and
+rotate responses reveal the `signing_secret` once and set `Cache-Control:
+no-store`; read and list responses omit it. See
+[webhook-signatures.md](webhook-signatures.md) for setup and receiver
+verification.
 
 ## Limits
 

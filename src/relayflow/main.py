@@ -45,6 +45,7 @@ def create_app() -> FastAPI:
         openapi_url="/openapi.json",
         lifespan=lifespan,
     )
+    app.state.settings = settings
 
     app.include_router(health_router)
     app.include_router(tenant_router)

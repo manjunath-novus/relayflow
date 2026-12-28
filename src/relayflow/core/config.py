@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from relayflow.core.retries import RetryPolicy
@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     )
 
     delivery_retry: RetryPolicy = RetryPolicy()
+    webhook_master_key: SecretStr | None = None
     delivery_concurrency: int = Field(default=4, ge=1, le=32)
     delivery_timeout_seconds: float = Field(default=5, ge=0.1, le=10)
 
@@ -71,6 +72,18 @@ class Settings(BaseSettings):
     outbox_poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
 
     outbox_lease_seconds: int = Field(default=30, ge=5, le=300)
+
+    @field_validator("webhook_master_key", mode="before")
+    @classmethod
+    def blank_master_key_is_missing(cls, value: object) -> object:
+        return None if value == "" else value
+
+    @field_validator("webhook_master_key")
+    @classmethod
+    def require_master_key_entropy(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None and len(value.get_secret_value().encode()) < 32:
+            raise ValueError("Webhook master key must be at least 32 bytes")
+        return value
 
 
 @lru_cache

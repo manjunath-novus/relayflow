@@ -21,6 +21,7 @@ from relayflow.consumer import consume_one
 from relayflow.core.config import Settings
 from relayflow.core.endpoints import EndpointConfig
 from relayflow.core.events import EventInput
+from relayflow.core.signatures import SigningKeys, verify_signature
 from relayflow.db.deliveries import DeliveryStore
 from relayflow.db.endpoints import EndpointStore
 from relayflow.db.events import EventStore
@@ -261,11 +262,12 @@ async def test_event_to_local_https(
                 url=HttpUrl("https://hooks.example.com/hook"),
                 event_types=["order.paid"],
             )
-            endpoint = await EndpointStore(mongo, "alpha").create(config)
+            keys = SigningKeys(SecretStr("integration-master-key-01234567890123456789"))
+            endpoint = await EndpointStore(mongo, "alpha", keys).create(config)
             event = EventInput(type="order.paid", data={"order": 17})
             receipt = await EventStore(mongo, "alpha").publish(event)
             assert await OutboxPublisher(mongo, queue, local_queue).publish_one()
-            jobs = DeliveryStore(mongo)
+            jobs = DeliveryStore(mongo, signing_keys=keys)
             assert await consume_one(queue, jobs)
             worker = DeliveryWorker(jobs, sender, 5)
             with (
@@ -276,16 +278,32 @@ async def test_event_to_local_https(
                     assert await worker.deliver_one()
                 if transient:
                     assert await worker.deliver_one()
-                    assert requests[0] == requests[1]
+                    assert requests[0][1] == requests[1][1]
                 assert await jobs.schedule(receipt.event_id)
                 assert not await worker.deliver_one()
             expected = [503, 204] if transient else [204]
             assert len(requests) == len(expected)
-            headers, body = requests[-1]
-            assert headers.startswith(b"POST /hook HTTP/1.1\r\n")
-            assert b"Host: hooks.example.com\r\n" in headers
             delivery_id = f"dlv_{receipt.event_id}_{endpoint.endpoint_id}"
-            assert f"X-RelayFlow-Delivery: {delivery_id}\r\n".encode() in headers
+            endpoint_doc = await mongo.database.endpoints.find_one(
+                {"_id": endpoint.endpoint_id}
+            )
+            assert endpoint_doc
+            raw_key = keys.derive(endpoint.endpoint_id, endpoint_doc["signing_salt"])
+            for headers, body in requests:
+                assert headers.startswith(b"POST /hook HTTP/1.1\r\n")
+                assert b"Host: hooks.example.com\r\n" in headers
+                assert f"X-RelayFlow-Delivery: {delivery_id}\r\n".encode() in headers
+                timestamp = next(
+                    line.split(b": ", 1)[1]
+                    for line in headers.splitlines()
+                    if line.lower().startswith(b"x-relayflow-timestamp:")
+                ).decode()
+                supplied_signature = next(
+                    line.split(b": ", 1)[1]
+                    for line in headers.splitlines()
+                    if line.lower().startswith(b"x-relayflow-signature:")
+                ).decode()
+                assert verify_signature(timestamp, body, raw_key, supplied_signature)
             assert json.loads(body) == {
                 "event_id": receipt.event_id,
                 **event.model_dump(),

@@ -40,6 +40,17 @@ class Endpoint(EndpointConfig):
     created_at: datetime
 
 
+class EndpointCreated(Endpoint):
+    """Registration response. The signing secret is returned only once."""
+
+    signing_secret: str
+
+
+class SigningSecret(BaseModel):
+    endpoint_id: str
+    signing_secret: str
+
+
 class EndpointPage(BaseModel):
     items: list[Endpoint]
     next_cursor: str | None

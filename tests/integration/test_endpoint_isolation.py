@@ -22,7 +22,11 @@ def test_endpoint_lifecycle() -> None:
     name = "rf_test_" + uuid4().hex
     port = int(os.getenv("RELAYFLOW_TEST_PORT", "27018"))
     uri = f"mongodb://127.0.0.1:{port}/?replicaSet=rs0&directConnection=true"
-    settings = Settings(mongodb_uri=SecretStr(uri), mongodb_database=name)
+    settings = Settings(
+        mongodb_uri=SecretStr(uri),
+        mongodb_database=name,
+        webhook_master_key=SecretStr("integration-master-key-01234567890123456789"),
+    )
     with (
         patch("relayflow.main.get_settings", return_value=settings),
         patch("relayflow.core.destinations.resolve", return_value={"1.1.1.1"}),
@@ -50,11 +54,14 @@ def test_endpoint_lifecycle() -> None:
                 }
                 created = client.post("/v1/endpoints", json=body, headers=a)
                 assert created.status_code == 201
+                assert created.json()["signing_secret"].startswith("whsec_")
                 path = "/v1/endpoints/" + created.json()["endpoint_id"]
                 assert client.get(path, headers=b).status_code == 404
                 assert client.put(path, headers=b, json=body).status_code == 404
                 assert client.delete(path, headers=b).status_code == 404
-                assert client.get(path, headers=a).json() == created.json()
+                read = client.get(path, headers=a).json()
+                assert "signing_secret" not in read
+                assert read["endpoint_id"] == created.json()["endpoint_id"]
                 changed = {**body, "event_types": ["order.cancelled"]}
                 updated = client.put(path, headers=a, json=changed)
                 assert updated.status_code == 200

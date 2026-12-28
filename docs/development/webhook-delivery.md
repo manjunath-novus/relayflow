@@ -55,7 +55,9 @@ because their original destination cannot be verified. Publish a new test event
 after upgrading. A change after the final database check cannot recall an
 in-flight request. DNS is checked again for every send. The worker connects
 to one validated address and uses the registered hostname for TLS and Host.
-Production needs network-level egress controls and webhook signatures.
+Production needs network-level egress controls. Every request is authenticated
+with the endpoint signing protocol documented in
+[webhook-signatures.md](webhook-signatures.md).
 
 ## State and recovery
 
