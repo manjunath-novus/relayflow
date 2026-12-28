@@ -19,12 +19,19 @@ from relayflow.core.deliveries import (
 )
 from relayflow.core.endpoints import EndpointConfig
 from relayflow.core.retries import RetryPolicy, retryable
+from relayflow.core.signatures import SigningKeys
 from relayflow.db.mongodb import MongoDB
 
 
 class DeliveryStore:
-    def __init__(self, mongo: MongoDB, policy: RetryPolicy | None = None) -> None:
+    def __init__(
+        self,
+        mongo: MongoDB,
+        policy: RetryPolicy | None = None,
+        signing_keys: SigningKeys | None = None,
+    ) -> None:
         self.policy = policy or RetryPolicy()
+        self.signing_keys = signing_keys
         self.db = mongo.database
         self.jobs = self.db.deliveries.with_options(
             write_concern=WriteConcern(w="majority")
@@ -129,7 +136,7 @@ class DeliveryStore:
             row["started_at"],
         )
 
-    async def load(self, job: Claim) -> tuple[EndpointConfig, bytes] | None:
+    async def load(self, job: Claim) -> tuple[EndpointConfig, bytes, bytes] | None:
         event = await self.db.events.find_one(
             {
                 "_id": job.event_id,
@@ -148,7 +155,7 @@ class DeliveryStore:
                 "revision": event["endpoint_revisions"].get(job.endpoint_id),
             }
         )
-        if not endpoint:
+        if not endpoint or self.signing_keys is None or "signing_salt" not in endpoint:
             return None
         config = EndpointConfig.model_validate(
             {"url": endpoint["url"], "event_types": endpoint["event_types"]}
@@ -158,9 +165,13 @@ class DeliveryStore:
             "type": event["event_type"],
             "data": event["data"],
         }
-        return config, json.dumps(
-            payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-        ).encode("utf-8")
+        return (
+            config,
+            json.dumps(
+                payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8"),
+            self.signing_keys.derive(job.endpoint_id, endpoint["signing_salt"]),
+        )
 
     async def finish(self, job: Claim, outcome: Outcome) -> bool:
         now = datetime.now(UTC)

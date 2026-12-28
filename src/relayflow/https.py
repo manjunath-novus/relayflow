@@ -2,19 +2,23 @@
 
 import asyncio
 import ssl
+import time
 from asyncio import open_connection
 
 import h11
 
 from relayflow.core.destinations import check_destination
 from relayflow.core.endpoints import EndpointConfig
+from relayflow.core.signatures import signature
 
 
 class WebhookSender:
     def __init__(self) -> None:
         self.context = ssl.create_default_context()
 
-    async def post(self, config: EndpointConfig, body: bytes, delivery_id: str) -> int:
+    async def post(
+        self, config: EndpointConfig, body: bytes, delivery_id: str, signing_key: bytes
+    ) -> int:
         url = config.url
         ip = await check_destination(url)
         host = url.host
@@ -29,6 +33,7 @@ class WebhookSender:
         )
         try:
             conn = h11.Connection(h11.CLIENT)
+            timestamp = str(int(time.time()))
             request = h11.Request(
                 method="POST",
                 target=url.path or "/",
@@ -38,6 +43,8 @@ class WebhookSender:
                     ("Content-Length", str(len(body))),
                     ("Connection", "close"),
                     ("X-RelayFlow-Delivery", delivery_id),
+                    ("X-RelayFlow-Timestamp", timestamp),
+                    ("X-RelayFlow-Signature", signature(timestamp, body, signing_key)),
                 ],
             )
             for frame in (request, h11.Data(data=body), h11.EndOfMessage()):

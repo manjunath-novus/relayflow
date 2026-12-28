@@ -14,6 +14,7 @@ from relayflow.core.config import Settings
 from relayflow.core.deliveries import Outcome
 from relayflow.core.endpoints import EndpointConfig
 from relayflow.core.events import EventInput
+from relayflow.core.signatures import SigningKeys
 from relayflow.db.deliveries import DeliveryStore
 from relayflow.db.endpoints import EndpointStore
 from relayflow.db.events import EventStore
@@ -158,19 +159,33 @@ async def test_claim_recovery_and_destination_changes() -> None:
     uri = f"mongodb://127.0.0.1:{port}/?replicaSet=rs0&directConnection=true"
     mongo = MongoDB(Settings(mongodb_uri=SecretStr(uri), mongodb_database=name))
     try:
-        jobs = DeliveryStore(mongo)
+        keys = SigningKeys(SecretStr("integration-master-key-01234567890123456789"))
+        jobs = DeliveryStore(mongo, signing_keys=keys)
         await jobs.ensure_indexes()
-        endpoints = EndpointStore(mongo, "alpha")
+        endpoints = EndpointStore(mongo, "alpha", keys)
         events = EventStore(mongo, "alpha")
         config = EndpointConfig(
             url=HttpUrl("https://example.com/old"), event_types=["order.paid"]
         )
         ep = await endpoints.create(config)
         event = EventInput(type="order.paid", data={})
-        assert await jobs.schedule((await events.publish(event)).event_id)
+        event_id = (await events.publish(event)).event_id
+        assert await jobs.schedule(event_id)
         claims = await asyncio.gather(*(jobs.claim() for _ in range(5)))
         [old] = [job for job in claims if job]
         assert await jobs.load(old)
+        old_doc = await mongo.database.endpoints.find_one({"_id": ep.endpoint_id})
+        assert old_doc is not None
+        old_revision = old_doc["revision"]
+        old_salt = old_doc["signing_salt"]
+        old_key = keys.derive(ep.endpoint_id, old_salt)
+        rotated = await endpoints.rotate_secret(ep.endpoint_id)
+        assert rotated and rotated.signing_secret.startswith("whsec_")
+        new_doc = await mongo.database.endpoints.find_one({"_id": ep.endpoint_id})
+        assert new_doc is not None
+        assert new_doc["revision"] != old_revision
+        assert keys.derive(ep.endpoint_id, new_doc["signing_salt"]) != old_key
+        assert await jobs.load(old) is None
         await mongo.database.events.update_one(
             {"_id": old.event_id}, {"$unset": {"endpoint_revisions": ""}}
         )

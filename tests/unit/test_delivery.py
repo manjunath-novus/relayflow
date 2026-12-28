@@ -35,11 +35,11 @@ TARGET = EndpointConfig(
 async def test_outcomes(result: int | Exception, expected: Outcome) -> None:
     store, sender = AsyncMock(), AsyncMock()
     store.claim.return_value = JOB
-    store.load.return_value = (TARGET, b"{}")
+    store.load.return_value = (TARGET, b"{}", b"secret" * 5)
     sender.post.side_effect = [result]
     assert await DeliveryWorker(store, sender, 1).deliver_one()
     store.finish.assert_awaited_once_with(JOB, expected)
-    sender.post.assert_awaited_once_with(TARGET, b"{}", JOB.delivery_id)
+    sender.post.assert_awaited_once_with(TARGET, b"{}", JOB.delivery_id, b"secret" * 5)
 
 
 @pytest.mark.asyncio
@@ -49,7 +49,7 @@ async def test_request_deadline() -> None:
         return 200
 
     store, sender = AsyncMock(), AsyncMock()
-    store.load.return_value = (TARGET, b"{}")
+    store.load.return_value = (TARGET, b"{}", b"secret" * 5)
     sender.post.side_effect = slow
     assert await DeliveryWorker(store, sender, 0.02).attempt(JOB) == Outcome(
         "failed", reason="timeout"
@@ -65,7 +65,7 @@ async def test_rechecks_all_dns_results_before_dialing() -> None:
         patch("relayflow.https.open_connection") as dial,
         pytest.raises(UnsafeDestination),
     ):
-        await WebhookSender().post(TARGET, b"{}", "dlv_a")
+        await WebhookSender().post(TARGET, b"{}", "dlv_a", b"secret" * 5)
     dial.assert_not_called()
 
 
@@ -88,7 +88,7 @@ async def test_pinned_address_and_no_redirects(response: bytes) -> None:
         patch("relayflow.core.destinations.resolve", return_value={"1.1.1.1"}) as dns,
         patch("relayflow.https.open_connection", return_value=(reader, writer)) as dial,
     ):
-        code = await sender.post(TARGET, b"{}", "dlv_a")
+        code = await sender.post(TARGET, b"{}", "dlv_a", b"secret" * 5)
     assert code == (302 if b"302" in response else 204)
     dns.assert_awaited_once_with("example.com")
     dial.assert_awaited_once()

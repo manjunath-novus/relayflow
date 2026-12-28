@@ -37,6 +37,18 @@ def test_default_settings() -> None:
     assert settings.app_name == "RelayFlow"
     assert settings.environment == "development"
     assert settings.log_level == "INFO"
+    assert settings.webhook_master_key is None
+
+
+def test_blank_webhook_master_key_is_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RELAYFLOW_WEBHOOK_MASTER_KEY", "")
+    assert Settings().webhook_master_key is None
+
+
+def test_short_webhook_master_key_is_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("RELAYFLOW_WEBHOOK_MASTER_KEY", "too-short")
+    with pytest.raises(ValidationError):
+        Settings()
 
 
 def test_example_env_loads(tmp_path: Path) -> None:

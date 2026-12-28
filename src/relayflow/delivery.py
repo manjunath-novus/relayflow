@@ -11,6 +11,7 @@ from pymongo.errors import PyMongoError
 from relayflow.core.config import get_settings
 from relayflow.core.deliveries import Claim, Outcome
 from relayflow.core.destinations import ResolutionUnavailable, UnsafeDestination
+from relayflow.core.signatures import SigningKeys, SigningKeyUnavailable
 from relayflow.db.deliveries import DeliveryStore
 from relayflow.db.mongodb import MongoDB
 from relayflow.https import WebhookSender
@@ -29,12 +30,16 @@ class DeliveryWorker:
             target = await self.store.load(job)
         except ValidationError:
             return Outcome("skipped", reason="invalid_endpoint")
+        except SigningKeyUnavailable:
+            return Outcome("skipped", reason="invalid_signing_key")
         if target is None:
             return Outcome("skipped", reason="inactive_or_changed")
-        config, body = target
+        config, body, signing_key = target
         try:
             async with asyncio.timeout(self.timeout):
-                code = await self.sender.post(config, body, job.delivery_id)
+                code = await self.sender.post(
+                    config, body, job.delivery_id, signing_key
+                )
         except UnsafeDestination:
             return Outcome("skipped", reason="unsafe_destination")
         except ResolutionUnavailable:
@@ -74,7 +79,11 @@ async def main() -> None:
     settings = get_settings()
     mongo = MongoDB(settings)
     try:
-        store = DeliveryStore(mongo, settings.delivery_retry)
+        store = DeliveryStore(
+            mongo,
+            settings.delivery_retry,
+            SigningKeys(settings.webhook_master_key),
+        )
         await store.ensure_indexes()
         worker = DeliveryWorker(
             store, WebhookSender(), settings.delivery_timeout_seconds

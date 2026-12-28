@@ -6,7 +6,14 @@ from uuid import uuid4
 
 from pymongo import ReturnDocument
 
-from relayflow.core.endpoints import Endpoint, EndpointConfig, EndpointPage
+from relayflow.core.endpoints import (
+    Endpoint,
+    EndpointConfig,
+    EndpointCreated,
+    EndpointPage,
+    SigningSecret,
+)
+from relayflow.core.signatures import SigningKeys, SigningKeyUnavailable
 from relayflow.db.mongodb import MongoDB
 
 
@@ -27,23 +34,46 @@ def _public(doc: dict[str, Any]) -> Endpoint:
 
 
 class EndpointStore:
-    def __init__(self, mongo: MongoDB, tenant_id: str) -> None:
+    def __init__(
+        self, mongo: MongoDB, tenant_id: str, signing_keys: SigningKeys | None = None
+    ) -> None:
         self.collection = mongo.database.endpoints
         self.tenant_id = tenant_id
+        self.signing_keys = signing_keys
 
     def _scope(self, endpoint_id: str) -> dict[str, str]:
         return {"_id": endpoint_id, "tenant_id": self.tenant_id}
 
-    async def create(self, config: EndpointConfig) -> Endpoint:
+    async def create(self, config: EndpointConfig) -> EndpointCreated:
+        if self.signing_keys is None:
+            raise SigningKeyUnavailable
         now = datetime.now(UTC)
+        endpoint_id = "ep_" + uuid4().hex
+        salt, _, secret = self.signing_keys.create(endpoint_id)
         doc: dict[str, Any] = {
             **config.model_dump(mode="json"),
-            **self._scope("ep_" + uuid4().hex),
+            **self._scope(endpoint_id),
             "active": True,
+            "revision": uuid4().hex,
+            "signing_salt": salt,
             "created_at": now.replace(microsecond=now.microsecond // 1000 * 1000),
         }
         await self.collection.insert_one(doc)
-        return _public(doc)
+        return EndpointCreated(**_public(doc).model_dump(), signing_secret=secret)
+
+    async def rotate_secret(self, endpoint_id: str) -> SigningSecret | None:
+        if self.signing_keys is None:
+            raise SigningKeyUnavailable
+        salt, _, secret = self.signing_keys.create(endpoint_id)
+        doc = await self.collection.find_one_and_update(
+            {**self._scope(endpoint_id), "active": True},
+            {"$set": {"signing_salt": salt, "revision": uuid4().hex}},
+            return_document=ReturnDocument.AFTER,
+            projection={"_id": 1},
+        )
+        if doc is None:
+            return None
+        return SigningSecret(endpoint_id=endpoint_id, signing_secret=secret)
 
     async def get(self, endpoint_id: str) -> Endpoint | None:
         doc = await self.collection.find_one(self._scope(endpoint_id))
