@@ -58,6 +58,8 @@ class Settings(BaseSettings):
         le=30000,
     )
 
+    event_writes_per_minute: int = Field(default=120, ge=1, le=100_000)
+
     delivery_retry: RetryPolicy = RetryPolicy()
     webhook_master_key: SecretStr | None = None
     delivery_concurrency: int = Field(default=4, ge=1, le=32)

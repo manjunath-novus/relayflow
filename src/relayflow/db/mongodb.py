@@ -25,6 +25,7 @@ class MongoDB:
         self.database = self.client[settings.mongodb_database]
 
         self._event_index_ready = False
+        self._rate_index_ready = False
 
     async def ensure_event_index(self) -> str:
         """Fail closed on the first keyed write if uniqueness cannot be enforced."""
@@ -37,6 +38,15 @@ class MongoDB:
                 name=name,
             )
             self._event_index_ready = True
+        return name
+
+    async def ensure_rate_limit_index(self) -> str:
+        name = "rate_limit_expiry"
+        if not self._rate_index_ready:
+            await self.database.rate_limits.create_index(
+                "expires_at", expireAfterSeconds=0, name=name
+            )
+            self._rate_index_ready = True
         return name
 
     async def ping(self) -> bool:

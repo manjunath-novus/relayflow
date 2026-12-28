@@ -18,6 +18,7 @@ from relayflow.core.events import (
 from relayflow.db.credentials import Principal
 from relayflow.db.deliveries import DeliveryNotReplayable, DeliveryStore
 from relayflow.db.events import EventStore, FanoutLimit, IdempotencyConflict
+from relayflow.db.rate_limits import TenantRateLimit
 
 router = APIRouter(prefix="/v1/events", tags=["Events"])
 
@@ -32,6 +33,20 @@ async def scoped_events(
 
 
 Store = Annotated[EventStore, Depends(scoped_events)]
+
+
+async def admit_write(request: Request, store: EventStore) -> None:
+    limit = request.app.state.settings.event_writes_per_minute
+    admission = await TenantRateLimit(store.mongo, limit).admit(store.tenant_id)
+    if not admission.allowed:
+        raise HTTPException(
+            429,
+            "Tenant write rate exceeded",
+            headers={
+                "Retry-After": str(admission.retry_after),
+                "Cache-Control": "no-store",
+            },
+        )
 
 
 async def read_event(request: Request) -> EventInput:
@@ -52,6 +67,7 @@ async def read_event(request: Request) -> EventInput:
 @router.post(
     "",
     status_code=202,
+    responses={429: {"description": "Tenant write quota exceeded"}},
     openapi_extra={
         "requestBody": {
             "required": True,
@@ -68,6 +84,7 @@ async def publish_event(
     ] = None,
 ) -> Receipt:
     """Accept an event and record its pending queue publication."""
+    await admit_write(request, store)
     if len(request.headers.getlist("idempotency-key")) > 1:
         raise HTTPException(422, "Only one Idempotency-Key is allowed")
     event = await read_event(request)
@@ -125,11 +142,16 @@ async def delivery_attempts(
     return history
 
 
-@router.post("/{event_id}/deliveries/{delivery_id}/replay", status_code=202)
+@router.post(
+    "/{event_id}/deliveries/{delivery_id}/replay",
+    status_code=202,
+    responses={429: {"description": "Tenant write quota exceeded"}},
+)
 async def replay_delivery(
-    event_id: str, delivery_id: str, response: Response, store: Store
+    event_id: str, delivery_id: str, request: Request, response: Response, store: Store
 ) -> ReplayReceipt:
     """Queue a fresh attempt cycle for one failed delivery owned by this tenant."""
+    await admit_write(request, store)
     try:
         replay_count = await DeliveryStore(store.mongo).replay(
             store.tenant_id, event_id, delivery_id

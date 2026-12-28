@@ -37,6 +37,7 @@ async def main() -> None:
             "Indexes ready",
             *await ensure_indexes(mongo),
             await mongo.ensure_event_index(),
+            await mongo.ensure_rate_limit_index(),
             *await DeliveryStore(mongo).ensure_indexes(),
         )
     finally:
