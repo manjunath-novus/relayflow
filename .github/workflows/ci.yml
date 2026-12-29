@@ -51,6 +51,9 @@ jobs:
       - name: Run static type checks
         run: uv run mypy
 
+      - name: Validate AWS infrastructure templates (offline)
+        run: uvx --from cfn-lint==1.64.0 cfn-lint -r us-east-1 --non-zero-exit-code error -t infra/aws/foundation.json
+
       - name: Start local MongoDB replica set and ElasticMQ
         run: |
           docker compose up -d --wait mongodb elasticmq
