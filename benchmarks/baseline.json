@@ -1,0 +1,103 @@
+{
+  "scope": "in-process ASGI ingestion with local MongoDB",
+  "profile": {
+    "requests": 100,
+    "concurrency": 8,
+    "runs": 3
+  },
+  "warmup_per_trial": 8,
+  "writes_per_minute": 120,
+  "environment": {
+    "python": "3.12.16",
+    "system": "Linux",
+    "machine": "x86_64",
+    "mongodb": "7.0.26",
+    "fastapi": "0.168.3",
+    "httpx2": "2.18.1",
+    "pymongo": "4.20.3"
+  },
+  "trials": {
+    "unique": [
+      {
+        "seconds": 3.002602,
+        "requests_per_second": 33.3,
+        "p50_ms": 178.63,
+        "p95_ms": 613.66,
+        "p99_ms": 787.49,
+        "accepted": 100,
+        "events": 100,
+        "outbox": 100,
+        "jobs": 200
+      },
+      {
+        "seconds": 3.61436,
+        "requests_per_second": 27.67,
+        "p50_ms": 277.31,
+        "p95_ms": 401.34,
+        "p99_ms": 524.07,
+        "accepted": 100,
+        "events": 100,
+        "outbox": 100,
+        "jobs": 200
+      },
+      {
+        "seconds": 1.452877,
+        "requests_per_second": 68.83,
+        "p50_ms": 109.39,
+        "p95_ms": 168.81,
+        "p99_ms": 175.36,
+        "accepted": 100,
+        "events": 100,
+        "outbox": 100,
+        "jobs": 200
+      }
+    ],
+    "shared": [
+      {
+        "seconds": 2.786305,
+        "requests_per_second": 35.89,
+        "p50_ms": 222.08,
+        "p95_ms": 455.88,
+        "p99_ms": 518.38,
+        "accepted": 100,
+        "events": 1,
+        "outbox": 1,
+        "jobs": 2
+      },
+      {
+        "seconds": 3.165431,
+        "requests_per_second": 31.59,
+        "p50_ms": 267.09,
+        "p95_ms": 474.04,
+        "p99_ms": 488.58,
+        "accepted": 100,
+        "events": 1,
+        "outbox": 1,
+        "jobs": 2
+      },
+      {
+        "seconds": 1.242157,
+        "requests_per_second": 80.51,
+        "p50_ms": 87.46,
+        "p95_ms": 151.31,
+        "p99_ms": 166.16,
+        "accepted": 100,
+        "events": 1,
+        "outbox": 1,
+        "jobs": 2
+      }
+    ]
+  },
+  "medians": {
+    "unique": {
+      "requests_per_second": 33.3,
+      "p95_ms": 401.34,
+      "p99_ms": 524.07
+    },
+    "shared": {
+      "requests_per_second": 35.89,
+      "p95_ms": 455.88,
+      "p99_ms": 488.58
+    }
+  }
+}
