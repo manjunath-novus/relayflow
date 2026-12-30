@@ -46,3 +46,6 @@ logs/
 
 # Local development data
 .local/
+
+# Generated local measurements
+/benchmarks/output/
