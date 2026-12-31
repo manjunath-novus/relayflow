@@ -156,3 +156,27 @@ zero running tasks.
 | Tenant keys and quotas | [Tenant access](docs/development/tenant-access.md) · [Rate limiting](docs/development/rate-limiting.md) |
 | Event acceptance | [API contract](docs/development/event-ingestion.md) · [Transactional outbox](docs/development/outbox-sqs.md) |
 | Delivery state | [Consumer](docs/development/sqs-consumer.md) · [Monitoring](docs/development/monitoring.md) |
+
+## Webhook console
+
+Start the API and run the index command in [Run locally](#run-locally). Open
+[the console](http://127.0.0.1:8020/console) in a current browser. FastAPI
+serves the HTML, CSS and JavaScript directly. The UI has no Node build step.
+
+- Demo mode uses fictional data and simulates outcomes in memory. Reload to reset.
+- Choose **Connect API** and enter a tenant key on your trusted local server or
+  over HTTPS. Use only the key, without the Bearer prefix. Reload or disconnect
+  to clear the tab. Use a fresh test tenant when exploring the console.
+- Publish an event, view its receipt and inspect the jobs for each destination.
+  Unmatched events have no jobs. Refresh for updated results. Real replay can
+  repeat receiver side effects. Check the receiver before confirming.
+- Use **Endpoints** to list and register public HTTPS destinations. Registration
+  requires [signing configuration](docs/development/webhook-endpoints.md).
+  Save the one-time signing secret securely before closing the dialog.
+
+The authenticated GET /v1/events feed returns up to 100 recent events (default
+50), ordered by creation time and ID, with current delivery counts. The two
+database reads can observe different instants during concurrent work. Charts
+filter the latest 100 events by acceptance time, with local time labels. Job
+counts can exceed event counts when multiple endpoints match. Use **Find by
+ID** for older events. Payloads are fetched only when opening a receipt.
