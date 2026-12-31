@@ -11,6 +11,7 @@ from relayflow.core.deliveries import AttemptHistory, DeliveryPage, ReplayReceip
 from relayflow.core.events import (
     MAX_BYTES,
     EventInput,
+    EventSummary,
     Receipt,
     StoredEvent,
     decode_event,
@@ -98,6 +99,15 @@ async def publish_event(
         raise HTTPException(422, "Too many matching subscriptions") from None
     response.headers["Location"] = f"/v1/events/{receipt.event_id}"
     return receipt
+
+
+@router.get("")
+async def recent_events(
+    response: Response, store: Store, limit: Annotated[int, Query(ge=1, le=100)] = 50
+) -> list[EventSummary]:
+    """Latest accepted events with counts of scheduled jobs by current status."""
+    response.headers["Cache-Control"] = "no-store"
+    return await store.recent(limit)
 
 
 @router.get("/{event_id}")

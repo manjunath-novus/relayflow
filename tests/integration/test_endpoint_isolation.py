@@ -42,6 +42,7 @@ def test_endpoint_lifecycle() -> None:
                     "tenant_endpoint_page",
                     "tenant_event_page",
                     "outbox_pending_schedule",
+                    "tenant_recent_events",
                 }
                 assert portal.call(ensure_indexes, mongo) == indexes
                 _, first = portal.call(provision, mongo, "Alpha")

@@ -72,3 +72,11 @@ def fingerprint(event: EventInput) -> str:
         allow_nan=False,
     ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+class EventSummary(Receipt):
+    """Activity metadata. Payload and idempotency key stay out of the feed."""
+
+    type: str
+    created_at: datetime
+    deliveries: dict[str, int]
