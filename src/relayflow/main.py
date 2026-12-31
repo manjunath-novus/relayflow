@@ -6,6 +6,7 @@ from importlib.metadata import version
 
 from fastapi import FastAPI
 
+from relayflow.api.console import router as console_router
 from relayflow.api.credentials import router as credentials_router
 from relayflow.api.endpoints import router as endpoints_router
 from relayflow.api.events import router as events_router
@@ -48,6 +49,7 @@ def create_app() -> FastAPI:
     app.state.settings = settings
 
     app.include_router(health_router)
+    app.include_router(console_router)
     app.include_router(tenant_router)
     app.include_router(credentials_router)
     app.include_router(endpoints_router)
