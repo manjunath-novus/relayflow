@@ -9,6 +9,7 @@ from pymongo.errors import DuplicateKeyError
 from relayflow.core.events import (
     MAX_MATCHES,
     EventInput,
+    EventSummary,
     Receipt,
     StoredEvent,
     fingerprint,
@@ -116,3 +117,51 @@ class EventStore:
             created_at=doc["created_at"].replace(tzinfo=UTC),
             matched_count=len(doc["endpoint_ids"]),
         )
+
+    async def recent(self, limit: int) -> list[EventSummary]:
+        """Bound the event window before grouping the tenant's delivery jobs."""
+        rows = await (
+            self.db.events.find(
+                {"tenant_id": self.tenant_id},
+                {
+                    "event_type": 1,
+                    "created_at": 1,
+                    "matches": {"$size": "$endpoint_ids"},
+                },
+            )
+            .sort([("created_at", -1), ("_id", -1)])
+            .limit(limit)
+            .to_list()
+        )
+        if not rows:
+            return []
+        counts: dict[str, dict[str, int]] = {row["_id"]: {} for row in rows}
+        grouped = await self.db.deliveries.aggregate(
+            [
+                {
+                    "$match": {
+                        "tenant_id": self.tenant_id,
+                        "event_id": {"$in": list(counts)},
+                    }
+                },
+                {
+                    "$group": {
+                        "_id": {"event": "$event_id", "state": "$status"},
+                        "total": {"$sum": 1},
+                    }
+                },
+            ]
+        )
+        async for group in grouped:
+            key = group["_id"]
+            counts[key["event"]][key["state"]] = group["total"]
+        return [
+            EventSummary(
+                event_id=row["_id"],
+                type=row["event_type"],
+                created_at=row["created_at"].replace(tzinfo=UTC),
+                matched_count=row["matches"],
+                deliveries=counts[row["_id"]],
+            )
+            for row in rows
+        ]

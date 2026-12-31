@@ -27,7 +27,11 @@ async def ensure_indexes(mongo: MongoDB) -> list[str]:
             )
         ]
     )
-    return [*endpoint_indexes, *outbox_indexes]
+    recent = await mongo.database.events.create_index(
+        [("tenant_id", 1), ("created_at", -1), ("_id", -1)],
+        name="tenant_recent_events",
+    )
+    return [*endpoint_indexes, *outbox_indexes, recent]
 
 
 async def main() -> None:
